@@ -43,14 +43,21 @@ final class StackHostingView: NSHostingView<StackView> {
                                        owner: self, userInfo: ["shotcard": true]))
     }
 
+    /// The event's place in panel coordinates, origin bottom-left, which is what `StackLayout` measures in.
+    /// A hosting view is flipped, so its own coordinates count down from the top.
+    private func stackPoint(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        return isFlipped ? CGPoint(x: point.x, y: bounds.height - point.y) : point
+    }
+
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        onPointer?(convert(event.locationInWindow, from: nil))
+        onPointer?(stackPoint(event))
     }
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        onPointer?(convert(event.locationInWindow, from: nil))
+        onPointer?(stackPoint(event))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -59,7 +66,7 @@ final class StackHostingView: NSHostingView<StackView> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        onScroll?(event, convert(event.locationInWindow, from: nil))
+        onScroll?(event, stackPoint(event))
     }
 }
 
