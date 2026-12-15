@@ -7,6 +7,8 @@ import os
 final class PinModel {
     let url: URL
     let image: CGImage
+    /// The picture's size in points, so a copy of it pastes at the size of the capture.
+    let pointSize: CGSize
     var hovering = false
     var opacity: Double = 1
     /// Shows the opacity readout for a moment after it changes.
@@ -15,9 +17,10 @@ final class PinModel {
     /// Live Text over the picture, once VisionKit has read it.
     @ObservationIgnored var liveText: PinLiveText?
 
-    init(url: URL, image: CGImage) {
+    init(url: URL, image: CGImage, pointSize: CGSize) {
         self.url = url
         self.image = image
+        self.pointSize = pointSize
     }
 
     static let minOpacity = 0.2
@@ -45,6 +48,13 @@ final class PinPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// A press on a pin that is not key yet would only make it key, and the drag that follows would
+    /// select nothing. The pin takes the keyboard first, so the first drag over text selects it.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
+        super.sendEvent(event)
+    }
 }
 
 final class PinHostingView: NSHostingView<PinView> {
@@ -53,6 +63,8 @@ final class PinHostingView: NSHostingView<PinView> {
     var onKey: ((NSEvent) -> Bool)?
     var onHover: ((Bool) -> Void)?
     var menuProvider: (() -> NSMenu)?
+    /// Where the pin's own controls are right now (the close button while it shows), in this view's coordinates.
+    var controlFrames: () -> [CGRect] = { [] }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -72,6 +84,18 @@ final class PinHostingView: NSHostingView<PinView> {
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }
+    }
+
+    /// A press on the picture moves the pin. The system does not start that move by itself for a hosting
+    /// view in this panel: the press is delivered here, so the view starts the move. A press on a control
+    /// goes to SwiftUI as usual.
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if controlFrames().contains(where: { $0.insetBy(dx: -4, dy: -4).contains(point) }) {
+            super.mouseDown(with: event)
+        } else {
+            window?.performDrag(with: event)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
@@ -221,6 +245,8 @@ struct PinView: View {
             }
             .opacity(model.opacity)
             CircleGlassButton(symbol: "xmark", label: "Close pin", solid: model.reduceTransparency, action: close)
+                // Esc and Command-W close a pin from the keyboard, so the button takes no focus ring.
+                .focusable(false)
                 .padding(Self.closeButtonPadding)
                 .opacity(model.hovering ? 1 : 0)
                 .allowsHitTesting(model.hovering)
@@ -283,7 +309,7 @@ final class PinController {
         guard let image = CaptureLoader.fullImage(url, maxPixel: maxPixel) else { return nil }
         let points = CaptureLoader.pointSize(url) ?? CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         let size = Self.initialSize(imagePoints: points, visible: visible)
-        let model = PinModel(url: url, image: image)
+        let model = PinModel(url: url, image: image, pointSize: points)
         model.reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let panel = PinPanel(size: size)
         panel.level = windowLevel
@@ -292,8 +318,20 @@ final class PinController {
             if let panel { self?.close(panel) }
         }))
         host.onHover = { model.hovering = $0 }
-        host.onScroll = { [weak self] event in self?.scroll(event, model: model, panel: panel) }
-        host.onMagnify = { [weak self] event in self?.magnify(event, panel: panel) }
+        // The panel owns this view, so the view's closures hold the panel weakly: a closed pin lets go
+        // of its window and its picture.
+        host.onScroll = { [weak self, weak panel] event in
+            guard let panel else { return }
+            self?.scroll(event, model: model, panel: panel)
+        }
+        host.onMagnify = { [weak self, weak panel] event in
+            guard let panel else { return }
+            self?.magnify(event, panel: panel)
+        }
+        host.controlFrames = { [weak model, weak host] in
+            guard let model, model.hovering, let host else { return [] }
+            return [PinView.closeButtonFrame(in: host.bounds, flipped: host.isFlipped)]
+        }
         host.onKey = { [weak self, weak panel] event in
             guard let self, let panel else { return false }
             return self.key(event, model: model, panel: panel)
@@ -346,8 +384,14 @@ final class PinController {
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 panel.orderOut(nil)
-                self?.pins.first { $0.panel === panel }?.model.liveText?.cancel()
-                self?.pins.removeAll { $0.panel === panel }
+                guard let self else { return }
+                if let model = self.pins.first(where: { $0.panel === panel })?.model {
+                    model.liveText?.cancel()
+                    let key = ObjectIdentifier(model)
+                    self.readoutTasks[key]?.cancel()
+                    self.readoutTasks[key] = nil
+                }
+                self.pins.removeAll { $0.panel === panel }
             }
         })
     }
@@ -423,7 +467,7 @@ final class PinController {
     @discardableResult
     func copy(_ model: PinModel, to pasteboard: NSPasteboard = .general) -> Bool {
         if FileManager.default.fileExists(atPath: model.url.path), Clipboard.copy(model.url, kind: .image, to: pasteboard) { return true }
-        return Clipboard.copy(image: model.image, to: pasteboard)
+        return Clipboard.copy(image: model.image, pointSize: model.pointSize, to: pasteboard)
     }
 
     private func menu(model: PinModel, panel: PinPanel?) -> NSMenu {
