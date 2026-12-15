@@ -51,6 +51,10 @@ final class StackModel {
     var expanded = false
     var hoveredID: UUID?
     var pointerInside = false
+    /// Where the pointer is over the stack, in the panel's SwiftUI coordinates (origin top left), or nil
+    /// when it is not on a card. SwiftUI sees no hover in a panel that never becomes key, so the controls
+    /// are handed the pointer and light up under it themselves.
+    var pointer: CGPoint?
     var corner: CardCorner = .bottomRight
     var policy = MotionPolicy()
     var reduceTransparency = false

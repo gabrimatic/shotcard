@@ -94,6 +94,9 @@ final class CardStackController {
     private var collapseTask: Task<Void, Never>?
     private var swipe = SwipeTracker()
     private weak var swipeCard: CardModel?
+    private var swipeStall: Task<Void, Never>?
+    /// How long a swipe may go without an event before it is finished for the fingers.
+    static let swipeStallSeconds: Double = 3
     /// Where the pointer last was over the panel, so hover follows the cards when the stack
     /// changes under a resting pointer.
     private var lastPointer: CGPoint?
@@ -265,6 +268,7 @@ final class CardStackController {
             collapseTask?.cancel()
             stack.pointerInside = false
             stack.hoveredID = nil
+            stack.pointer = nil
             stack.expanded = false
             lastPointer = nil
             return
@@ -294,6 +298,7 @@ final class CardStackController {
                                               leadingExtra: stack.corner == .bottomLeft ? stack.edgeExtra : 0) else {
             stack.pointerInside = false
             stack.hoveredID = nil
+            stack.pointer = nil
             expandTask?.cancel()
             expandTask = nil
             if stack.expanded {
@@ -312,6 +317,8 @@ final class CardStackController {
             dismissTask?.cancel()
             collapseTask?.cancel()
         }
+        // The same point the way SwiftUI counts it, down from the top of the panel.
+        stack.pointer = CGPoint(x: point.x, y: (host?.bounds.height ?? 0) - point.y)
         let depth = StackLayout.depth(at: point, count: stack.cards.count, expanded: stack.expanded, leadingExtra: stack.corner == .bottomLeft ? stack.edgeExtra : 0)
         let id = depth.map { stack.ordered[$0].id }
         if stack.hoveredID != id { stack.hoveredID = id }
@@ -377,7 +384,9 @@ final class CardStackController {
                 Haptics.shared.perform(.threshold)
                 card.swipeArmed = crossed
             }
+            watchSwipe(card)
         case .ended(let dismiss):
+            swipeStall?.cancel()
             swipeCard = nil
             card.swipeArmed = false
             if dismiss {
@@ -390,10 +399,24 @@ final class CardStackController {
         }
     }
 
+    /// A swipe whose end never arrives (the events stopped coming) is finished the way lifting the
+    /// fingers would finish it: past the threshold the card leaves, short of it the card springs back.
+    /// A card is never left hanging off to the side.
+    private func watchSwipe(_ card: CardModel) {
+        swipeStall?.cancel()
+        swipeStall = Task { [weak self, weak card] in
+            try? await Task.sleep(for: .seconds(Self.swipeStallSeconds))
+            guard let self, let card, !Task.isCancelled, self.swipeCard === card else { return }
+            self.swipe.cancel()
+            self.applySwipe(.ended(dismiss: card.swipeArmed))
+        }
+    }
+
     /// Ends a swipe in progress without dismissing: the card springs back and the rest of
     /// that gesture is ignored.
     func settleSwipe() {
         guard let card = swipeCard else { return }
+        swipeStall?.cancel()
         swipeCard = nil
         swipe.cancel()
         card.swipeArmed = false
