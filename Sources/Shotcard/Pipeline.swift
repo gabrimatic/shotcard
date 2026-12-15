@@ -95,7 +95,8 @@ final class CapturePipeline {
         onHandled?(url)
         guard showsCard() else { return }
         let card = cards.present(capture)
-        if kind == .image && recognizes() {
+        // A PDF capture has no pixels for Vision or the model to read.
+        if kind == .image && recognizes() && url.pathExtension.lowercased() != "pdf" {
             recognize(card)
         }
     }
@@ -122,8 +123,9 @@ final class CapturePipeline {
         var url = card.capture.url
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         // A card that left the stack handed its path to a pin, an editor or Finder, and a card being
-        // dragged holds it too: the file stays where they expect it.
-        if AppSettings.shared.nameShots, cards.busy == 0, cards.stack.card(card.id) != nil,
+        // dragged holds it too: the file stays where they expect it. A card on its way out counts as
+        // gone from the moment it is told to leave (its exit is set at once, the stack follows a moment later).
+        if AppSettings.shared.nameShots, cards.busy == 0, card.exit == .none, cards.stack.card(card.id) != nil,
            let renamed = ShotFiler.rename(url, to: insight.name) {
             Clipboard.fileMoved(from: url, to: renamed, on: pasteboard)
             card.capture.url = renamed

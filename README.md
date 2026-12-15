@@ -130,7 +130,7 @@ Logs name files only, never pixels or text. Shotcard stores a handful of prefere
 
 - Shotcard watches `~/Downloads` only. If macOS saves captures somewhere else, Settings > Permissions says so.
 - Names, descriptions and next steps need Show a card and Find text and QR codes on, and a screenshot with no text gets no next step.
-- Annotate edits PNG, JPEG, HEIC and TIFF screenshots. PDF captures open in Preview.
+- Annotate edits PNG, JPEG, HEIC and TIFF screenshots. PDF captures open in Preview, and get no Copy Text, name or next step.
 - Annotations are drawn into the image when saved and cannot be moved afterwards. Undo works until you save.
 - Convert to GIF hands the recording to Gifski, an optional separate app. Shotcard does not include it and does not encode GIFs itself.
 - Pins last until you close them or quit Shotcard.
