@@ -498,7 +498,8 @@ struct GlassCapsule: ViewModifier {
     var tint: Color?
     func body(content: Content) -> some View {
         if solid {
-            content.background(Capsule().fill(tint ?? Brand.surface))
+            // Solid means solid: the opaque ground under the text colour, so a control reads over any picture.
+            content.background(Capsule().fill(tint ?? Brand.ground))
                 .overlay(Capsule().strokeBorder(Brand.hairline, lineWidth: 0.5))
         } else if let tint {
             content.background(Capsule().fill(tint))
@@ -530,7 +531,7 @@ struct CircleGlassButton: View {
         .buttonStyle(PressableStyle())
         .foregroundStyle(solid ? Brand.text : Brand.ice)
         // A dark base under clear glass, so the glyph reads over any picture.
-        .background(Circle().fill(solid ? Brand.surface : Brand.ink.opacity(0.62)))
+        .background(Circle().fill(solid ? Brand.ground : Brand.ink.opacity(0.62)))
         .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed ? 0.2 : 0)))
         .overlay(Circle().strokeBorder(solid ? Brand.hairline : Brand.ice.opacity(pointed ? 0.5 : 0.25), lineWidth: 0.75))
         .animation(.easeOut(duration: 0.12), value: pointed)
