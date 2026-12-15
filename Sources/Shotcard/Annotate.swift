@@ -607,23 +607,17 @@ struct MarkupEditorView: View {
                     .help("Arrow A, Box R, Highlight H, Text T, Redact B")
                     .accessibilityLabel("Markup tool")
                 }
+                // The three colours sit in the toolbar, one click each, drawn in their own colour (a menu
+                // shows its symbols in one colour, so three dots there look the same).
                 ToolbarItem(placement: .principal) {
-                    Menu {
-                        Picker("Color", selection: $document.color) {
-                            ForEach(MarkupColor.allCases) { c in
-                                Label { Text(c.title) } icon: { Image(systemName: "circle.fill").foregroundStyle(c.color) }
-                                    .tag(c)
-                            }
+                    HStack(spacing: 0) {
+                        ForEach(MarkupColor.allCases) { c in
+                            ColorSwatch(color: c, selected: document.color == c) { document.color = c }
                         }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Image(systemName: "circle.fill")
-                            .foregroundStyle(document.color.color)
-                            .symbolRenderingMode(.monochrome)
                     }
-                    .menuIndicator(.hidden)
-                    .help("Color")
-                    .accessibilityLabel("Color, \(document.color.title)")
+                    .padding(.horizontal, 2)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Color")
                 }
                 ToolbarItemGroup(placement: .principal) {
                     // Cmd-Z and Shift-Cmd-Z belong to Edit > Undo and Redo, which reach a text field's own
@@ -654,6 +648,31 @@ struct MarkupEditorView: View {
                         .help("Save over the original and copy it (⌘S)")
                 }
             }
+    }
+}
+
+/// One of the three markup colours in the editor's toolbar: a dot in that colour, ringed when it is the one in use.
+struct ColorSwatch: View {
+    let color: MarkupColor
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(color.color)
+                .frame(width: 14, height: 14)
+                // A hairline, so ink shows on the dark toolbar and ice on the light one.
+                .overlay(Circle().strokeBorder(Brand.text.opacity(0.4), lineWidth: 0.75))
+                .padding(4)
+                .overlay(Circle().strokeBorder(Brand.text, lineWidth: selected ? 1.5 : 0))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(color.title)
+        .accessibilityLabel(color.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -708,7 +727,8 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // On the display under the pointer, which is where the card was clicked.
+        let visible = (CardStackController.screenUnderPointer() ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let points = CaptureLoader.pointSize(document.url) ?? document.renderer.pixelSize
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - 52
         let s = min(1, maxW / max(points.width + 40, 1), maxH / max(points.height + 40, 1))
@@ -727,7 +747,8 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
 
     func copy() {
         guard let image = rendered() else { flash("Could not render the image"); return }
-        Clipboard.copy(image: image, to: pasteboard)
+        let size = document.renderer.pixelSize
+        Clipboard.copy(image: image, pointSize: CGSize(width: size.width * document.nativeScale, height: size.height * document.nativeScale), to: pasteboard)
         flash("Copied")
     }
 
