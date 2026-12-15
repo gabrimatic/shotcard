@@ -170,7 +170,9 @@ struct CardView: View {
     /// The label of the icon control under the pointer, while the controls show.
     private var pointed: String? {
         guard reveal, let pointer = stack.pointer else { return nil }
-        return controlFrames.first { $0.value.contains(pointer) }?.key
+        // Only controls that are on the card now: a tool that left keeps no claim on its old place.
+        let live = Set(tools.map(\.label)).union(["Close", "Pin to screen"])
+        return controlFrames.first { live.contains($0.key) && $0.value.contains(pointer) }?.key
     }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: StackLayout.cornerRadius, style: .continuous) }
 
@@ -531,8 +533,8 @@ struct CircleGlassButton: View {
         .buttonStyle(PressableStyle())
         .foregroundStyle(solid ? Brand.text : Brand.ice)
         // A dark base under clear glass, so the glyph reads over any picture.
-        .background(Circle().fill(solid ? Brand.ground : Brand.ink.opacity(0.62)))
         .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed ? 0.2 : 0)))
+        .background(Circle().fill(solid ? Brand.ground : Brand.ink.opacity(0.62)))
         .overlay(Circle().strokeBorder(solid ? Brand.hairline : Brand.ice.opacity(pointed ? 0.5 : 0.25), lineWidth: 0.75))
         .animation(.easeOut(duration: 0.12), value: pointed)
         .glassEffect(solid ? .identity : .clear.interactive(), in: Circle())
