@@ -47,6 +47,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
         closing.delegate = nil
+        // The closed window lives on for a few seconds. It gives the saved-frame name back now, so a
+        // window opened in that time can take the name and come back where this one was.
+        closing.saveFrame(usingName: Self.frameName)
+        closing.setFrameAutosaveName("")
         window = nil
         // After the close finishes, so AppKit is done with the views.
         Task { @MainActor in
@@ -55,6 +59,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             try? await Task.sleep(for: .seconds(3))
             malloc_zone_pressure_relief(nil, 0)
         }
+    }
+
+    static let frameName = "ShotcardSettings"
+    /// The smallest the content may be: the sidebar, the pane and every row in view.
+    static let minContentSize = NSSize(width: 680, height: 500)
+
+    /// Holds a drag on the window's edge at the minimum size.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        let least = sender.frameRect(forContentRect: NSRect(origin: .zero, size: Self.minContentSize)).size
+        return NSSize(width: max(frameSize.width, least.width), height: max(frameSize.height, least.height))
     }
 
     func show(pane: SettingsPane? = nil) {
@@ -77,10 +91,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.level = windowLevel
-            w.contentMinSize = NSSize(width: 680, height: 500)
+            w.contentMinSize = Self.minContentSize
             w.setContentSize(NSSize(width: 720, height: 540))
-            w.setFrameAutosaveName("ShotcardSettings")
+            w.setFrameAutosaveName(Self.frameName)
             if w.frame.origin == .zero { w.center() }
+            // A remembered frame is never smaller than the minimum.
+            let least = w.frameRect(forContentRect: NSRect(origin: .zero, size: Self.minContentSize)).size
+            if w.frame.width < least.width || w.frame.height < least.height {
+                var frame = w.frame
+                let top = frame.maxY
+                frame.size = NSSize(width: max(frame.width, least.width), height: max(frame.height, least.height))
+                frame.origin.y = top - frame.height
+                w.setFrame(frame, display: false)
+            }
             window = w
         }
         NSApp.activate()
