@@ -107,25 +107,53 @@ final class CapturePipeline {
         Task { [weak self, weak card] in
             let result = await Task.detached(priority: .utility) { await TextRecognizer.recognize(url: url) }.value
             card?.recognition = result
-            if let self, let card { await self.look(at: card, recognition: result) }
+            if let self, let card { self.queueLook(at: card, recognition: result) }
+        }
+    }
+
+    /// The last look in line, and how many are waiting. The model takes one screenshot at a time.
+    private var lookTurn: Task<Void, Never>?
+    private var looksWaiting = 0
+
+    /// Puts a card in line for the model. A waiting look holds the file's path and its text, never the
+    /// picture. When its turn comes with others still waiting behind it and its card has already left,
+    /// it is skipped: after a burst of captures the model does not work through screenshots nobody is
+    /// looking at.
+    private func queueLook(at card: CardModel, recognition: Recognition) {
+        guard #available(macOS 27.0, *), AppSettings.shared.readShots, ShotReader.canRead else { return }
+        card.looking = true
+        let url = card.capture.url
+        let previous = lookTurn
+        looksWaiting += 1
+        lookTurn = Task { [weak self, weak card] in
+            await previous?.value
+            guard let self else { return }
+            self.looksWaiting -= 1
+            let gone = card == nil || card?.exit != CardExit.none || self.cards.stack.card(card?.id) == nil
+            if gone && self.looksWaiting > 0 {
+                card?.looking = false
+                return
+            }
+            await self.look(at: card, url: url, recognition: recognition)
         }
     }
 
     /// Lets the on-device model look at the screenshot, then files it under what it shows. The card
-    /// is usable all along: the name and the next step arrive when they are ready.
-    private func look(at card: CardModel, recognition: Recognition) async {
+    /// is usable all along: the name and the next step arrive when they are ready. A screenshot whose
+    /// card has left still gets its description for Spotlight.
+    private func look(at card: CardModel?, url queued: URL, recognition: Recognition) async {
+        defer { card?.looking = false }
         guard #available(macOS 27.0, *), AppSettings.shared.readShots, ShotReader.canRead else { return }
-        card.looking = true
-        let found = await ShotReader.read(url: card.capture.url, recognition: recognition)
-        card.looking = false
-        guard let insight = found else { return }
-        card.insight = insight
-        var url = card.capture.url
+        let source = card?.capture.url ?? queued
+        guard FileManager.default.fileExists(atPath: source.path),
+              let insight = await ShotReader.read(url: source, recognition: recognition) else { return }
+        card?.insight = insight
+        var url = card?.capture.url ?? source
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         // A card that left the stack handed its path to a pin, an editor or Finder, and a card being
         // dragged holds it too: the file stays where they expect it. A card on its way out counts as
         // gone from the moment it is told to leave (its exit is set at once, the stack follows a moment later).
-        if AppSettings.shared.nameShots, cards.busy == 0, card.exit == .none, cards.stack.card(card.id) != nil,
+        if let card, AppSettings.shared.nameShots, cards.busy == 0, card.exit == .none, cards.stack.card(card.id) != nil,
            let renamed = ShotFiler.rename(url, to: insight.name) {
             Clipboard.fileMoved(from: url, to: renamed, on: pasteboard)
             card.capture.url = renamed
