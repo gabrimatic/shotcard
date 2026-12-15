@@ -38,6 +38,8 @@ struct Capture: Identifiable, Sendable {
 enum CaptureLoader {
     private static let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "loader")
     static let thumbnailMax = 900
+    /// More pixels than any display has (an 8K panel has 33 million).
+    static let maxPixels: Double = 100_000_000
 
     /// Waits until the file stops growing. Screen recordings are written over several seconds.
     static func waitUntilStable(_ url: URL, timeout: TimeInterval) async -> Bool {
@@ -61,6 +63,9 @@ enum CaptureLoader {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let h = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        // The header is read before any pixel: a file this large is not a capture, and decoding it
+        // would take gigabytes.
+        guard w * h <= maxPixels else { return nil }
         guard let thumb = thumbnail(source) else { return nil }
         let size = w > 0 && h > 0 ? CGSize(width: w, height: h) : CGSize(width: thumb.width, height: thumb.height)
         return (Capture(url: url, kind: .image, thumbnail: thumb, pixelSize: size, duration: nil), data)
