@@ -28,6 +28,9 @@ final class CardModel: Identifiable {
     var recognition: Recognition?
     /// What Apple Intelligence saw. Nil while it looks, or when it is off.
     var insight: ShotInsight?
+    /// The model is looking at the screenshot right now. The card keeps a place for what it will add,
+    /// so the tools do not shift under the pointer when the answer arrives.
+    var looking = false
     /// The fix for an error in the screenshot is open on the card.
     var showsFix = false
     var feedback: CardFeedback?

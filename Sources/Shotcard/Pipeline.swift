@@ -114,7 +114,10 @@ final class CapturePipeline {
     /// is usable all along: the name and the next step arrive when they are ready.
     private func look(at card: CardModel, recognition: Recognition) async {
         guard #available(macOS 27.0, *), AppSettings.shared.readShots, ShotReader.canRead else { return }
-        guard let insight = await ShotReader.read(url: card.capture.url, recognition: recognition) else { return }
+        card.looking = true
+        let found = await ShotReader.read(url: card.capture.url, recognition: recognition)
+        card.looking = false
+        guard let insight = found else { return }
         card.insight = insight
         var url = card.capture.url
         guard FileManager.default.fileExists(atPath: url.path) else { return }

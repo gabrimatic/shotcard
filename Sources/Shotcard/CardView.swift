@@ -199,7 +199,7 @@ struct CardView: View {
                 .opacity(reveal ? 1 : 0.001)
                 .allowsHitTesting(reveal)
             // The name of the icon tool under the pointer, at once, just above the row.
-            if let pointed, tools.contains(where: { $0.label == pointed }) {
+            if let pointed, tools.contains(where: { $0.label == pointed && $0.enabled }) {
                 ToolCaption(text: pointed, solid: stack.reduceTransparency)
                     .environment(\.colorScheme, stack.reduceTransparency ? colorScheme : .dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -231,6 +231,7 @@ struct CardView: View {
         .animation(stack.policy.reveal, value: reveal)
         .animation(stack.policy.reveal, value: card.feedback)
         .animation(stack.policy.reveal, value: card.insight)
+        .animation(stack.policy.reveal, value: card.looking)
         .animation(stack.policy.reveal, value: card.showsFix)
         .animation(stack.policy.reveal, value: card.swipeArmed)
         .animation(.easeOut(duration: 0.12), value: pointed)
@@ -406,8 +407,9 @@ struct CardView: View {
             if card.recognition?.link != nil {
                 items.append(ToolItem(symbol: "safari", label: "Open Link from QR Code") { handlers.openLink(card) })
             }
-            if card.insight != nil {
-                items.append(ToolItem(symbol: "text.below.photo", label: "Copy Description") { handlers.copyDescription(card) })
+            // Its place is held while the model looks, and it switches on when the description is there.
+            if card.insight != nil || card.looking {
+                items.append(ToolItem(symbol: "text.below.photo", label: "Copy Description", enabled: card.insight != nil) { handlers.copyDescription(card) })
             }
         case .video:
             items.append(ToolItem(symbol: "timeline.selection", label: "Trim in QuickTime Player") { handlers.trim(card) })
@@ -424,6 +426,8 @@ struct ToolItem: Identifiable {
     var id: String { symbol }
     let symbol: String
     let label: String
+    /// False while the tool's place is held for something that is still on its way.
+    var enabled = true
     let action: () -> Void
 }
 
@@ -444,11 +448,13 @@ struct ToolRow: View {
                     Image(systemName: item.symbol)
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 30, height: 28)
-                        .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed == item.label ? 0.2 : 0)).padding(1))
+                        .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed == item.label && item.enabled ? 0.2 : 0)).padding(1))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
                 .foregroundStyle(solid ? Brand.text : Brand.ice)
+                .opacity(item.enabled ? 1 : 0.35)
+                .disabled(!item.enabled)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place(item.label, $0) }
                 .accessibilityLabel(item.label)
             }
