@@ -172,7 +172,7 @@ struct OnboardingView: View {
             title: "Captures in Downloads",
             detail: ready ? "Shift-Command-3, 4 and 5 work as always, and the floating thumbnail is off."
                           : "Shotcard needs captures saved as files in Downloads, with the floating thumbnail off.",
-            allowed: ready) {
+            allowed: ready, doneLabel: "Ready") {
             PillButton(title: "Set Up", prominent: permissions.downloadsRow.isGranted) {
                 CaptureSetup.apply(folder: downloads)
                 setup = .read()
@@ -188,6 +188,8 @@ struct OnboardingRow<Trailing: View>: View {
     let title: String
     let detail: String
     let allowed: Bool
+    /// What the row says once it is done: a permission is allowed, a setting is ready.
+    var doneLabel = "Allowed"
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
@@ -203,13 +205,13 @@ struct OnboardingRow<Trailing: View>: View {
                     Spacer(minLength: 8)
                     if allowed {
                         Label {
-                            Text("Allowed").foregroundStyle(Brand.text)
+                            Text(doneLabel).foregroundStyle(Brand.text)
                         } icon: {
                             Image(systemName: "checkmark").foregroundStyle(Brand.text)
                         }
                         .font(.plex(12))
                         .fixedSize()
-                        .accessibilityLabel("\(title) allowed")
+                        .accessibilityLabel("\(title), \(doneLabel.lowercased())")
                     } else {
                         trailing()
                     }
