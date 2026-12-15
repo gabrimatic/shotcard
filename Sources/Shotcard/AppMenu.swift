@@ -5,6 +5,8 @@ import AppKit
 /// Cmd-W to close, Cmd-M to minimize, Cmd-, for Settings and Cmd-Q to quit.
 @MainActor
 enum AppMenu {
+    private static var helpKey: Any?
+
     static func install() {
         let main = NSMenu()
 
@@ -46,6 +48,18 @@ enum AppMenu {
         NSApp.mainMenu = main
         NSApp.windowsMenu = window
         NSApp.helpMenu = help
+
+        // macOS shows no menu bar for an app without a Dock icon, and Command-? belongs to the Help menu's
+        // search field, which is then never on screen. The key is taken here, while a Shotcard window has
+        // the keyboard, and opens Shotcard Help.
+        if helpKey == nil {
+            helpKey = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                let flags = event.modifierFlags.intersection([.command, .control, .option])
+                guard flags == .command, event.charactersIgnoringModifiers == "?" else { return event }
+                AppMenuActions.shared.showHelp(nil)
+                return nil
+            }
+        }
     }
 
     @discardableResult
