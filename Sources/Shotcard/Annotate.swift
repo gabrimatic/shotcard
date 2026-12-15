@@ -349,6 +349,11 @@ final class MarkupCanvas: NSView, NSTextFieldDelegate, NSUserInterfaceValidation
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    /// Over the picture the pointer says what a press will do: a crosshair to draw, an I-beam to type.
+    override func resetCursorRects() {
+        addCursorRect(imageRect, cursor: document.tool == .text ? .iBeam : .crosshair)
+    }
+
     /// The canvas takes the keyboard as soon as it is in a window, so the tool keys and Esc work
     /// the moment the editor opens, without a click first.
     override func viewDidMoveToWindow() {
@@ -543,6 +548,8 @@ struct MarkupCanvasRepresentable: NSViewRepresentable {
     let document: MarkupDocument
     /// Changes whenever marks change, so the canvas redraws.
     let revision: Int
+    /// The tool in use, so the canvas shows the right pointer for it.
+    let tool: MarkupTool
     var onCancel: () -> Void = {}
     var onCopy: () -> Void = {}
 
@@ -557,6 +564,7 @@ struct MarkupCanvasRepresentable: NSViewRepresentable {
         view.onCancel = onCancel
         view.onCopy = onCopy
         view.needsDisplay = true
+        view.window?.invalidateCursorRects(for: view)
     }
 }
 
@@ -578,7 +586,7 @@ struct MarkupEditorView: View {
     }
 
     var body: some View {
-        MarkupCanvasRepresentable(document: document, revision: document.marks.count &* 31 &+ document.redo.count, onCancel: onCancel, onCopy: onCopy)
+        MarkupCanvasRepresentable(document: document, revision: document.marks.count &* 31 &+ document.redo.count, tool: document.tool, onCancel: onCancel, onCopy: onCopy)
             .background(Brand.ground)
             .overlay(alignment: .bottom) {
                 if let status = document.status {
