@@ -358,8 +358,9 @@ private struct CardsPane: View {
                 Group {
                     Toggle("Look at screenshots with Apple Intelligence", isOn: $settings.readShots)
                         .disabled(!settings.showCard || !settings.recognizeText)
+                    // Naming needs the look, and the look needs a card and its text.
                     Toggle("Name screenshots by what they show", isOn: $settings.nameShots)
-                        .disabled(!settings.readShots)
+                        .disabled(!settings.readShots || !settings.showCard || !settings.recognizeText)
                 }.brandRow()
             } footer: {
                 Group {
