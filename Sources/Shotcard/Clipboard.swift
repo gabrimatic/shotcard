@@ -47,10 +47,14 @@ enum Clipboard {
         copy(new, kind: .image, imageData: last.png, to: pasteboard)
     }
 
-    /// Copies an edited image that has no file of its own yet.
+    /// Copies an edited image that has no file of its own yet. `pointSize` is the picture's size in
+    /// points: it goes into the PNG as its resolution, so a Retina capture pastes at its own size and
+    /// not twice as large.
     @discardableResult
-    static func copy(image: CGImage, to pasteboard: NSPasteboard = .general) -> Bool {
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
+    static func copy(image: CGImage, pointSize: CGSize? = nil, to pasteboard: NSPasteboard = .general) -> Bool {
+        let rep = NSBitmapImageRep(cgImage: image)
+        if let pointSize, pointSize.width > 0, pointSize.height > 0 { rep.size = pointSize }
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
@@ -79,10 +83,32 @@ enum Clipboard {
         provider = nil
     }
 
+    /// The PNG form of a capture saved in another format, at the same resolution (a Retina JPEG stays 144 dpi).
     static func pngData(from data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        let rep = NSBitmapImageRep(cgImage: image)
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        if let dpi = (props?[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue, dpi > 72 {
+            rep.size = NSSize(width: Double(image.width) * 72 / dpi, height: Double(image.height) * 72 / dpi)
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// The first page of a PDF capture as a bitmap at Retina scale, for apps that paste pictures only.
+    nonisolated static func tiffData(fromPDF data: Data) -> Data? {
+        guard let page = NSPDFImageRep(data: data), page.size.width > 0, page.size.height > 0 else { return nil }
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(page.size.width * scale), pixelsHigh: Int(page.size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        rep.size = page.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        page.draw(in: NSRect(origin: .zero, size: page.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.tiffRepresentation
     }
 }
 
@@ -94,7 +120,9 @@ private final class TIFFProvider: NSObject, NSPasteboardItemDataProvider, @unche
 
     nonisolated func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
         autoreleasepool {
-            if type == .tiff, let rep = NSBitmapImageRep(data: data), let tiff = rep.tiffRepresentation {
+            guard type == .tiff else { return }
+            // A PDF capture has no bitmap of its own: its first page is drawn for the paste.
+            if let tiff = NSBitmapImageRep(data: data)?.tiffRepresentation ?? Clipboard.tiffData(fromPDF: data) {
                 item.setData(tiff, forType: .tiff)
             }
         }
