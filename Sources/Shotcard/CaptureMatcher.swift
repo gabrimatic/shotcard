@@ -25,6 +25,13 @@ enum CaptureMatcher {
         options: [.caseInsensitive]
     )
 
+    // In other languages macOS keeps the shape and changes the words: "Bildschirmfoto 2026-10-29 um
+    // 19.19.42.png", "Capture d’écran 2026-10-29 à 19.19.42.png", "スクリーンショット 2026-10-29 19.19.42.png".
+    static let localizedNamePattern: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\S.{0,60} \d{4}-\d{2}-\d{2} (\S{1,12} ){0,2}\d{1,2}[.:]\d{2}[.:]\d{2}(\p{Zs}?\S{1,6})?( \(\d+\))?\.[A-Za-z0-9]+$"#
+    )
+    static let datePattern: NSRegularExpression? = try? NSRegularExpression(pattern: #"\d{4}-\d{2}-\d{2} "#)
+
     static func extensionKind(_ url: URL) -> CaptureKind? {
         let ext = url.pathExtension.lowercased()
         if imageExtensions.contains(ext) { return .image }
@@ -37,10 +44,29 @@ enum CaptureMatcher {
         return namePattern.firstMatch(in: name, options: [], range: NSRange(name.startIndex..., in: name)) != nil
     }
 
+    /// True when macOS itself named this capture: the English name, or the same shape in another
+    /// language on a file that carries the system's marker. Detection does not use this (the marker
+    /// alone is enough there); it tells a capture under its own name from a copy or a renamed one.
+    static func isSystemNamed(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        if hasCaptureName(name) { return true }
+        guard let localizedNamePattern, hasXattr(url, "com.apple.metadata:kMDItemIsScreenCapture") else { return false }
+        return localizedNamePattern.firstMatch(in: name, options: [], range: NSRange(name.startIndex..., in: name)) != nil
+    }
+
+    /// Where the date starts in a system name; everything from there on is kept when the file is renamed.
+    static func dateStart(in name: String) -> String.Index? {
+        guard let match = datePattern?.firstMatch(in: name, options: [], range: NSRange(name.startIndex..., in: name)) else { return nil }
+        return Range(match.range, in: name)?.lowerBound
+    }
+
     static func kind(of url: URL, now: Date = Date()) -> CaptureKind? {
         let name = url.lastPathComponent
         if name.hasPrefix(".") { return nil }
         guard let kind = extensionKind(url) else { return nil }
+        // macOS saves a capture as a plain file. A link, a folder or anything else under a capture's
+        // name is not one, and a link would hand over whatever it points at.
+        guard isRegularFile(url) else { return nil }
         if OwnWrites.shared.contains(url) { return nil }
         if hasXattr(url, "com.apple.quarantine") { return nil }
         // Both routes need a fresh file, so an old screenshot copied or moved into the folder
@@ -52,11 +78,11 @@ enum CaptureMatcher {
 
     /// The newest capture in a folder, by the same rules minus freshness, for Shortcuts.
     static func latest(in folder: URL, kind wanted: CaptureKind? = nil) -> URL? {
-        let keys: [URLResourceKey] = [.creationDateKey, .isRegularFileKey]
+        let keys: [URLResourceKey] = [.creationDateKey]
         guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
                                                                          options: [.skipsHiddenFiles]) else { return nil }
         let captures = entries.filter { url in
-            guard let k = extensionKind(url), wanted == nil || k == wanted else { return false }
+            guard let k = extensionKind(url), wanted == nil || k == wanted, isRegularFile(url) else { return false }
             if hasXattr(url, "com.apple.quarantine") { return false }
             return hasCaptureName(url.lastPathComponent) || hasXattr(url, "com.apple.metadata:kMDItemIsScreenCapture")
         }
@@ -74,6 +100,13 @@ enum CaptureMatcher {
         var stamps = [values.creationDate]
         if kind == .video { stamps.append(values.contentModificationDate) }
         return stamps.contains { $0.map { abs($0.timeIntervalSince(now)) < 60 } ?? false }
+    }
+
+    /// True for a plain file. The link itself is looked at, never what it points to.
+    static func isRegularFile(_ url: URL) -> Bool {
+        var st = stat()
+        let ok = url.withUnsafeFileSystemRepresentation { $0.map { lstat($0, &st) == 0 } ?? false }
+        return ok && (st.st_mode & S_IFMT) == S_IFREG
     }
 
     static func hasXattr(_ url: URL, _ name: String) -> Bool {
@@ -136,7 +169,7 @@ final class CaptureLedger: Sendable {
         let id = FileID(device: st.st_dev, inode: UInt64(st.st_ino))
         let created = Date(timeIntervalSince1970: TimeInterval(st.st_birthtimespec.tv_sec) + TimeInterval(st.st_birthtimespec.tv_nsec) / 1e9)
         let digest = Self.digest(url, size: Int(st.st_size))
-        let systemNamed = CaptureMatcher.hasCaptureName(url.lastPathComponent)
+        let systemNamed = CaptureMatcher.isSystemNamed(url)
         return entries.withLock { list in
             list.removeAll { now.timeIntervalSince($0.stamp) > Self.contentWindow }
             let recent = list.filter { now.timeIntervalSince($0.stamp) <= Self.identityWindow }

@@ -202,8 +202,8 @@ enum ShotFiler {
     /// A name the user chose is never touched.
     static func rename(_ url: URL, to name: String) -> URL? {
         let old = url.lastPathComponent
-        guard !name.isEmpty, CaptureMatcher.hasCaptureName(old), let space = old.firstIndex(where: \.isNumber) else { return nil }
-        let target = url.deletingLastPathComponent().appendingPathComponent("\(name) \(old[space...])")
+        guard !name.isEmpty, CaptureMatcher.isSystemNamed(url), let date = CaptureMatcher.dateStart(in: old) else { return nil }
+        let target = url.deletingLastPathComponent().appendingPathComponent("\(name) \(old[date...])")
         guard !FileManager.default.fileExists(atPath: target.path) else { return nil }
         OwnWrites.shared.insert(target)
         do {
