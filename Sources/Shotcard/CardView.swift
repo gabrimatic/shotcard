@@ -67,7 +67,7 @@ struct StackView: View {
         // The count sits on the front card's corner, outside every card's mask, so nothing trims it.
         .overlay(alignment: .topTrailing) {
             if !stack.expanded, stack.cards.count > 1, let front = stack.ordered.first {
-                CountBadge(count: stack.cards.count, hidden: stack.revealsControls(front) && front.feedback == nil)
+                CountBadge(count: stack.cards.count, hidden: stack.revealsControls(front))
                     .offset(x: front.swipeOffset + 10, y: -10)
                     .opacity(front.swipeArmed ? 0.72 : 1)
                     .transition(.opacity)
@@ -157,7 +157,9 @@ struct CardView: View {
     var contentAnimation: Animation = .default
 
     @Environment(\.colorScheme) private var colorScheme
-    private var reveal: Bool { stack.revealsControls(card) && card.feedback == nil && !card.showsFix }
+    /// The controls stay up while a confirmation shows, so the next tool is one click away; the
+    /// confirmation takes the place of the two buttons in the middle.
+    private var reveal: Bool { stack.revealsControls(card) && !card.showsFix }
     /// Cards behind the front one in a collapsed deck show only their glass, so the deck
     /// reads as one stack rather than a pile of pictures. A card uncovered by a swipe shows
     /// its picture at once, so nothing pops in when the front card leaves.
@@ -175,7 +177,7 @@ struct CardView: View {
                     .opacity(reveal || !showsContent ? 0 : 1)
                     .animation(contentAnimation, value: showsContent)
             }
-            if showsContent, !reveal, card.feedback == nil, let insight = card.insight {
+            if showsContent, !reveal, card.feedback == nil, !card.showsFix, let insight = card.insight {
                 insightStrip(insight)
                     .transition(.opacity)
             }
@@ -354,10 +356,18 @@ struct CardView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    PillGlassButton(title: capture.kind == .image ? "Copy" : "Copy File", prominent: true, solid: stack.reduceTransparency) { handlers.copy(card) }
-                    PillGlassButton(title: "Save As…", solid: stack.reduceTransparency) { handlers.saveAs(card) }
+                // A confirmation takes the place of these two for its moment. They leave the view while it
+                // shows: glass drawn by the container does not fade with its content's opacity.
+                ZStack {
+                    if card.feedback == nil {
+                        HStack(spacing: 8) {
+                            PillGlassButton(title: capture.kind == .image ? "Copy" : "Copy File", prominent: true, solid: stack.reduceTransparency) { handlers.copy(card) }
+                            PillGlassButton(title: "Save As…", solid: stack.reduceTransparency) { handlers.saveAs(card) }
+                        }
+                        .transition(.opacity)
+                    }
                 }
+                .frame(height: 30)
                 Spacer(minLength: 0)
                 ToolRow(items: tools, solid: stack.reduceTransparency)
             }

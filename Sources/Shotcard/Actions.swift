@@ -36,7 +36,9 @@ final class CardActions {
             AnyView(DragSourceRepresentable(
                 url: card.capture.url, isImage: card.capture.kind == .image, image: card.capture.thumbnail,
                 edgeSign: self?.cards.stack.corner.edgeSign ?? 1,
-                onClick: { self?.open(card) },
+                // While a confirmation shows on the card, a second click (a double click on Copy) is not
+                // a wish to open the editor.
+                onClick: { if card.feedback == nil { self?.open(card) } },
                 onDragStarted: { self?.cards.busy += 1 },
                 onDragEnded: { dropped, pastEdge in
                     guard let self else { return }
