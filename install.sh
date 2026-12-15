@@ -115,9 +115,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-curl -fsSL --retry 3 -o "$WORK/$ZIP_NAME" "$RELEASE_URL/$ZIP_NAME" \
+# The file is checked as well as curl's exit status: with --retry, some curl versions report success
+# after a 404 and write nothing.
+curl -fsSL --retry 3 -o "$WORK/$ZIP_NAME" "$RELEASE_URL/$ZIP_NAME" && [[ -s "$WORK/$ZIP_NAME" ]] \
   || fail "Could not download $RELEASE_URL/$ZIP_NAME. Check your connection, and that release $VERSION exists."
-curl -fsSL --retry 3 -o "$WORK/$SUMS_NAME" "$RELEASE_URL/$SUMS_NAME" \
+curl -fsSL --retry 3 -o "$WORK/$SUMS_NAME" "$RELEASE_URL/$SUMS_NAME" && [[ -s "$WORK/$SUMS_NAME" ]] \
   || fail "Could not download $RELEASE_URL/$SUMS_NAME. Without the checksum list the download cannot be verified."
 
 EXPECTED="$(awk -v f="$ZIP_NAME" '$2 == f { print $1 }' "$WORK/$SUMS_NAME")"
