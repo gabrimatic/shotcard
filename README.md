@@ -46,7 +46,7 @@ You do this once per download. Because the signature is ad hoc, macOS can treat 
 
 - **Copies every capture at once.** Screenshots go on the clipboard as PNG data plus the file, so they paste into chat apps, editors and Finder. Recordings go on as the file.
 - **Shows a card** that springs in from a bottom corner, on the display under the pointer. It stays while the pointer is on it and leaves after 4, 6, 10 or 20 seconds, or only when you dismiss it. Settings > Capture Card sets the time and the corner, or turns the card off.
-  - Point at it for **Copy**, **Save As…**, **Pin**, **Show in Finder**, **Annotate**, **Copy Text**, **Move to Trash** and **Close**.
+  - Point at it for **Copy**, **Save As…**, **Pin**, **Show in Finder**, **Annotate**, **Copy Text**, **Move to Trash** and **Close**. Each icon shows its name the moment the pointer is on it.
   - Drag it into any app or Finder. It carries a file promise, the file itself and, for a PNG screenshot, the picture.
   - Click a screenshot to annotate it. Click a recording to play it.
   - Swipe it toward the screen edge with two fingers to dismiss it. It follows your fingers, and a light tap marks the point where letting go dismisses it.
@@ -63,7 +63,7 @@ You do this once per download. Because the signature is ad hoc, macOS can treat 
 - **Focus filter.** Pause Shotcard during a chosen Focus, for example while presenting.
 - **Control Center control.** Pause or resume Shotcard from Control Center.
 - **Runs with or without its menu bar icon.** The menu shows Shotcard's state, Pause Shotcard, Open Downloads, Settings…, About Shotcard and Quit Shotcard. Turn the icon off in Settings > General and everything stays in Settings. macOS also decides which apps may show one, under System Settings > Menu Bar > Allow in the Menu Bar. Either way, captures are copied as usual, and opening Shotcard from Finder or Spotlight shows Settings.
-- **Behaves like a Mac app.** It has a welcome window, an About window, Settings (Command-comma) and the standard Edit and Window menus while one of its windows is in front. Help > Shotcard Help opens Settings > About, which has a Using Shotcard section. It never shows a Dock icon, and a second launch hands over to the running copy.
+- **Behaves like a Mac app.** It has a welcome window, an About window and Settings (Command-comma), and the standard keys work while one of its windows is in front: copy, paste, undo, Command-W, Command-M and Command-Q. Command-? opens Settings > About, which has a Using Shotcard section. It never shows a Dock icon, so macOS shows no menu bar for it, and a second launch hands over to the running copy.
 - **Accessible.** It follows Reduce Motion, Reduce Transparency, Increase Contrast and VoiceOver. In Low Power Mode, or when the Mac runs hot, cards fade instead of springing.
 
 <p align="center">
@@ -79,7 +79,7 @@ You do this once per download. Because the signature is ad hoc, macOS can treat 
   <img src="assets/copy-text.gif" width="420" alt="Copy Text on the card, then pasting the recognized paragraph into a document">
 </p>
 
-Shotcard only reacts to files that look like system captures: the macOS `Screenshot …` or `Screen Recording …` file name, or a fresh file that carries the system's screen-capture marker. Downloaded files (which carry a quarantine flag), hidden files, files Shotcard writes itself, old screenshots moved into the folder and everything else leave the clipboard alone.
+Shotcard only reacts to files that look like system captures: the macOS `Screenshot …` or `Screen Recording …` file name, or a fresh file that carries the system's screen-capture marker. Downloaded files (which carry a quarantine flag), hidden files, links and folders, files Shotcard writes itself, old screenshots moved into the folder and everything else leave the clipboard alone.
 
 A kqueue source on the folder wakes Shotcard when a file arrives. There is no polling, and an idle Shotcard uses no CPU.
 
@@ -134,9 +134,9 @@ Logs name files only, never pixels or text. Shotcard stores a handful of prefere
 - Annotations are drawn into the image when saved and cannot be moved afterwards. Undo works until you save.
 - Convert to GIF hands the recording to Gifski, an optional separate app. Shotcard does not include it and does not encode GIFs itself.
 - Pins last until you close them or quit Shotcard.
-- The Control Center control is a button and does not show the paused state. That needs a team-signed build.
+- macOS 27.3 runs an app's Shortcuts actions, Focus filter and Control Center control only when the app is signed by a developer team. Release builds are signed ad hoc, so on that system they do not run yet. In a team-signed build the control is a button and does not show the paused state.
 - A copy of a screenshot that keeps the capture marker, from `cp` or Finder Duplicate, counts as a new capture unless Shotcard handled the original within the hour.
-- After macOS clears its Vision model cache, the first recognition can take 10 to 20 seconds. Copy Text appears on the card once recognition has finished.
+- After macOS clears its Vision model cache, the first recognition can take up to a minute. Copy Text appears on the card once recognition has finished.
 
 ## Build from Source
 
