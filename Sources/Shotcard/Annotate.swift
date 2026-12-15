@@ -689,6 +689,7 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
     static var open: [MarkupWindowController] = []
     /// Wide enough that Copy and Save stay in the toolbar instead of its overflow menu.
     private static let minWidth: CGFloat = 840
+    private static let minHeight: CGFloat = 420
     let document: MarkupDocument
     let window: NSWindow
     var onSaved: ((URL) -> Void)?
@@ -731,7 +732,7 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.representedURL = document.url
-        window.minSize = CGSize(width: Self.minWidth, height: 420)
+        window.minSize = CGSize(width: Self.minWidth, height: Self.minHeight)
     }
 
     func show() {
@@ -740,7 +741,7 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
         let points = CaptureLoader.pointSize(document.url) ?? document.renderer.pixelSize
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - 52
         let s = min(1, maxW / max(points.width + 40, 1), maxH / max(points.height + 40, 1))
-        let w = max(Self.minWidth, (points.width + 40) * s), h = max(420, (points.height + 40) * s + 52)
+        let w = max(Self.minWidth, (points.width + 40) * s), h = max(Self.minHeight, (points.height + 40) * s + 52)
         window.setFrame(CGRect(x: visible.midX - w / 2, y: visible.midY - h / 2, width: w, height: h).integral, display: false)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -815,6 +816,12 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         cancel()
         return false
+    }
+
+    /// Holds a drag on the window's edge at the minimum size, so Copy and Save never leave the toolbar.
+    /// The window's own `minSize` is not enough: the hosted SwiftUI view sets it again from its content.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(width: max(frameSize.width, Self.minWidth), height: max(frameSize.height, Self.minHeight))
     }
 }
 
