@@ -185,13 +185,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
+        let pause = ActionItem("Pause Shotcard", symbol: "pause.circle") { [weak self] in self?.settings.paused.toggle() }
+        pause.state = settings.paused ? .on : .off
+        menu.addItem(pause)
         menu.addItem(ActionItem("Open Downloads", symbol: "folder", key: "o") { [weak self] in
             guard let self else { return }
             NSWorkspace.shared.open(self.downloads)
         })
-        let pause = ActionItem("Pause Shotcard", symbol: "pause.circle") { [weak self] in self?.settings.paused.toggle() }
-        pause.state = settings.paused ? .on : .off
-        menu.addItem(pause)
         menu.addItem(.separator())
         menu.addItem(ActionItem("Settings…", symbol: "gearshape", key: ",") { SettingsWindowController.shared.show() })
         menu.addItem(ActionItem("About Shotcard", symbol: "info.circle") { AboutWindowController.shared.show() })
