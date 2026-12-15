@@ -146,8 +146,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Running a Shortcuts action makes the system open the app in the background, and that arrives
+        // as a reopen too. Nobody opened Shotcard then, so no window shows for it.
+        guard !Self.reopenCameFromIntentService else { return false }
         if settings.onboardingDone { SettingsWindowController.shared.show() } else { OnboardingController.shared.show() }
         return false
+    }
+
+    /// True while the Apple event being handled was sent by `linkd`, the system service that runs App Intents.
+    private static var reopenCameFromIntentService: Bool {
+        let senderPID: AEKeyword = 0x7370_6964 // 'spid', keySenderPIDAttr
+        guard let pid = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: senderPID)?.int32Value,
+              pid > 0 else { return false }
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return false }
+        return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) == "linkd"
     }
 
     func updateIcon() {
