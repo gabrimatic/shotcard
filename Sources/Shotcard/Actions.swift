@@ -78,6 +78,15 @@ final class CardActions {
         if let type = UTType(filenameExtension: source.pathExtension) { panel.allowedContentTypes = [type] }
         cards.busy += 1
         NSApp.activate()
+        // On the display the card is on (the pointer is on the card), not wherever the last window was.
+        let screen = CardStackController.screenUnderPointer()
+        defer {
+            if let visible = screen?.visibleFrame {
+                let size = panel.frame.size
+                panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(),
+                                             y: (visible.midY - size.height / 2 + visible.height * 0.12).rounded()))
+            }
+        }
         panel.begin { [weak self, weak card] response in
             MainActor.assumeIsolated {
                 guard let self else { return }
