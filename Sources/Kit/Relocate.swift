@@ -1,4 +1,5 @@
 import AppKit
+import Security
 
 /// An app opened from its disk image or the Downloads folder works until the image is ejected or the file
 /// moves, and then loses its permissions and its login item. So the first open there offers to
@@ -90,6 +91,7 @@ enum Relocate {
         try? files.removeItem(at: staged)
         defer { try? files.removeItem(at: staged) }
         try files.copyItem(at: source, to: staged)
+        guard isThisApp(staged) else { throw Refusal(errorDescription: "The copy is not the \(AppFacts.name) that is running.") }
         clearQuarantine(staged)
         var old: NSURL?
         if exists { try files.trashItem(at: target, resultingItemURL: &old) }
@@ -100,6 +102,21 @@ enum Relocate {
             throw error
         }
         return target
+    }
+
+    /// Whether an app on disk is whole and signed as the running one is. Only then is it the app the user
+    /// confirmed by opening it.
+    private static func isThisApp(_ app: URL) -> Bool {
+        var running: SecCode?, own: SecStaticCode?, identity: SecRequirement?, copy: SecStaticCode?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCopyStaticCode(running, [], &own) == errSecSuccess, let own,
+              SecCodeCopyDesignatedRequirement(own, [], &identity) == errSecSuccess, let identity,
+              // The identity is read from disk, so the running process has to match it too: a file swapped since
+              // the launch does not vouch for itself.
+              SecCodeCheckValidity(running, [], identity) == errSecSuccess,
+              SecStaticCodeCreateWithPath(app as CFURL, [], &copy) == errSecSuccess, let copy else { return false }
+        let whole = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
+        return SecStaticCodeCheckValidity(copy, whole, identity) == errSecSuccess
     }
 
     /// The user has already confirmed this exact app by opening it. Left on the copy, the download mark makes
