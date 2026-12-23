@@ -16,10 +16,37 @@ struct CardHandlers {
     var trash: (CardModel) -> Void = { _ in }
     var trim: (CardModel) -> Void = { _ in }
     var gif: (CardModel) -> Void = { _ in }
-    var open: (CardModel) -> Void = { _ in }
     var close: (CardModel) -> Void = { _ in }
+    /// The card's right-click menu.
+    var menu: (CardModel) -> NSMenu? = { _ in nil }
     /// Builds the drag source for a card's thumbnail.
     var dragSource: (CardModel) -> AnyView = { _ in AnyView(Color.clear) }
+
+    /// What a card's row of tools and its menu offer, in order.
+    func tools(for card: CardModel, gifski: Bool) -> [ToolItem] {
+        var items: [ToolItem] = [ToolItem(symbol: "folder", label: "Show in Finder") { reveal(card) }]
+        switch card.capture.kind {
+        case .image:
+            items.append(ToolItem(symbol: "pencil.tip.crop.circle", label: "Annotate") { annotate(card) })
+            if let r = card.recognition, r.hasText {
+                items.append(ToolItem(symbol: "text.viewfinder", label: "Copy Text") { copyText(card) })
+            }
+            if card.recognition?.link != nil {
+                items.append(ToolItem(symbol: "safari", label: "Open Link from QR Code") { openLink(card) })
+            }
+            // Its place is held while the model looks, and it switches on when the description is there.
+            if card.insight != nil || card.looking {
+                items.append(ToolItem(symbol: "text.below.photo", label: "Copy Description", enabled: card.insight != nil) { copyDescription(card) })
+            }
+        case .video:
+            items.append(ToolItem(symbol: "timeline.selection", label: "Trim in QuickTime Player") { trim(card) })
+            if gifski {
+                items.append(ToolItem(symbol: "photo.stack", label: "Convert to GIF with Gifski") { gif(card) })
+            }
+        }
+        items.append(ToolItem(symbol: "trash", label: "Move to Trash") { trash(card) })
+        return items
+    }
 }
 
 /// The whole stack, laid out bottom-up from the panel's corner.
@@ -132,12 +159,12 @@ struct CountBadge: View {
 
     var body: some View {
         Text("\(count)")
-            .font(.plex(12, .medium).monospacedDigit())
-            .foregroundStyle(Brand.ice)
+            .font(Look.font(12, .medium).monospacedDigit())
+            .foregroundStyle(Look.ice)
             .frame(minWidth: 22, minHeight: 22)
             .padding(.horizontal, count >= 10 ? 5 : 0)
-            .background(Capsule().fill(Brand.ink))
-            .overlay(Capsule().strokeBorder(Brand.ice.opacity(0.25), lineWidth: 0.5))
+            .background(Capsule().fill(Look.ink))
+            .overlay(Capsule().strokeBorder(Look.ice.opacity(0.25), lineWidth: 0.5))
             .contentTransition(.numericText())
             .opacity(hidden ? 0 : 1)
             .animation(.smooth(duration: 0.2), value: hidden)
@@ -157,8 +184,6 @@ struct CardView: View {
     var contentAnimation: Animation = .default
 
     @Environment(\.colorScheme) private var colorScheme
-    /// Where each icon control sits in the panel, so the one under the pointer can be found.
-    @State private var controlFrames: [String: CGRect] = [:]
     /// The controls stay up while a confirmation shows, so the next tool is one click away; the
     /// confirmation takes the place of the two buttons in the middle.
     private var reveal: Bool { stack.revealsControls(card) && !card.showsFix }
@@ -167,13 +192,8 @@ struct CardView: View {
     /// its picture at once, so nothing pops in when the front card leaves.
     private var showsContent: Bool { stack.expanded || depth == 0 || uncovered }
     private var capture: Capture { card.capture }
-    /// The label of the icon control under the pointer, while the controls show.
-    private var pointed: String? {
-        guard reveal, let pointer = stack.pointer else { return nil }
-        // Only controls that are on the card now: a tool that left keeps no claim on its old place.
-        let live = Set(tools.map(\.label)).union(["Close", "Pin to screen"])
-        return controlFrames.first { live.contains($0.key) && $0.value.contains(pointer) }?.key
-    }
+    /// The label of the control under the pointer, while the controls show.
+    private var pointed: String? { stack.pointed.flatMap { $0.card == card.id ? $0.label : nil } }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: StackLayout.cornerRadius, style: .continuous) }
 
     var body: some View {
@@ -190,6 +210,9 @@ struct CardView: View {
                 insightStrip(insight)
                     .transition(.opacity)
             }
+            if showsContent, !reveal, card.justCopied {
+                copiedNote.transition(.opacity)
+            }
             // Controls sit on the picture, so they use the dark look of media controls in
             // both appearances, each on a dark base that keeps it legible on any image.
             controls
@@ -200,16 +223,7 @@ struct CardView: View {
                 // so a click on a resting card still opens it.
                 .opacity(reveal ? 1 : 0.001)
                 .allowsHitTesting(reveal)
-            // The name of the icon tool under the pointer, at once, just above the row.
-            if let pointed, tools.contains(where: { $0.label == pointed && $0.enabled }) {
-                ToolCaption(text: pointed, solid: stack.reduceTransparency)
-                    .environment(\.colorScheme, stack.reduceTransparency ? colorScheme : .dark)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 39)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            caption
             if card.showsFix, case .fix(let cause, let fix)? = card.insight?.action {
                 fixSheet(cause: cause, fix: fix)
                     .transition(.opacity)
@@ -225,10 +239,10 @@ struct CardView: View {
         .background { surface }
         .overlay {
             if stack.increaseContrast || stack.reduceTransparency {
-                shape.strokeBorder(Brand.text.opacity(stack.increaseContrast ? 0.55 : 0.18), lineWidth: 1)
+                shape.strokeBorder(Look.text.opacity(stack.increaseContrast ? 0.55 : 0.18), lineWidth: 1)
             }
         }
-        .opacity(card.swipeArmed ? 0.72 : 1)
+        .opacity(card.swipeArmed || card.lifted ? 0.72 : 1)
         .offset(x: card.swipeOffset)
         .animation(stack.policy.reveal, value: reveal)
         .animation(stack.policy.reveal, value: card.feedback)
@@ -236,6 +250,8 @@ struct CardView: View {
         .animation(stack.policy.reveal, value: card.looking)
         .animation(stack.policy.reveal, value: card.showsFix)
         .animation(stack.policy.reveal, value: card.swipeArmed)
+        .animation(stack.policy.reveal, value: card.lifted)
+        .animation(stack.policy.reveal, value: card.justCopied)
         .animation(.easeOut(duration: 0.12), value: pointed)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
@@ -254,8 +270,8 @@ struct CardView: View {
 
     @ViewBuilder private var surface: some View {
         if stack.reduceTransparency {
-            shape.fill(Brand.ground)
-                .shadow(color: Brand.ink.opacity(0.25), radius: 12, y: 4)
+            shape.fill(Look.ground)
+                .shadow(color: Look.ink.opacity(0.25), radius: 12, y: 4)
         } else {
             Color.clear.glassEffect(.regular, in: shape)
         }
@@ -272,7 +288,7 @@ struct CardView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .clipShape(inner)
-                    .overlay { inner.stroke(Brand.text.opacity(0.12), lineWidth: 1) }
+                    .overlay { inner.stroke(Look.text.opacity(0.12), lineWidth: 1) }
             } else {
                 MissingPreview(kind: capture.kind, name: capture.name)
             }
@@ -287,19 +303,34 @@ struct CardView: View {
             Spacer()
             HStack {
                 Label(capture.duration.map(Capture.formatDuration) ?? "Video", systemImage: "play.fill")
-                    .font(.plex(11, .medium).monospacedDigit())
+                    .font(Look.font(11, .medium).monospacedDigit())
                     .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Brand.ice)
+                    .foregroundStyle(Look.ice)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Brand.ink.opacity(0.6)))
-                    .glassEffect(.clear, in: Capsule())
+                    .background(Capsule().fill(Look.ink.opacity(stack.reduceTransparency ? 0.9 : 0.6)))
+                    .glassEffect(stack.reduceTransparency ? .identity : .clear, in: Capsule())
                 Spacer()
             }
         }
         .padding(8)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Says that the capture is on the clipboard, for the first moments.
+    private var copiedNote: some View {
+        Label("Copied", systemImage: "checkmark")
+            .font(Look.font(11, .medium))
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(Look.onAccent)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
+            .background(Capsule().fill(Look.accent))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(6)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     // MARK: What Apple Intelligence saw
@@ -310,14 +341,14 @@ struct CardView: View {
             Spacer()
             HStack(spacing: 6) {
                 Text(insight.name)
-                    .font(.plex(11, .medium))
-                    .foregroundStyle(Brand.ice)
+                    .font(Look.font(11, .medium))
+                    .foregroundStyle(Look.ice)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Brand.ink.opacity(0.6)))
-                    .glassEffect(.clear, in: Capsule())
+                    .background(Capsule().fill(Look.ink.opacity(stack.reduceTransparency ? 0.9 : 0.6)))
+                    .glassEffect(stack.reduceTransparency ? .identity : .clear, in: Capsule())
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 if let action = insight.action { insightButton(action) }
@@ -329,7 +360,7 @@ struct CardView: View {
     private func insightButton(_ action: ShotAction) -> some View {
         Button { handlers.runInsight(card) } label: {
             Text(action.title)
-                .font(.plex(11, .medium))
+                .font(Look.font(11, .medium))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 10)
@@ -337,24 +368,24 @@ struct CardView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle())
-        .foregroundStyle(Brand.ice)
-        .modifier(GlassCapsule(solid: stack.reduceTransparency, tint: Brand.accent))
+        .foregroundStyle(Look.onAccent)
+        .modifier(GlassCapsule(solid: stack.reduceTransparency, tint: Look.accent, lit: pointed == action.title))
         .accessibilityLabel(action.title)
     }
 
     private func fixSheet(cause: String, fix: String) -> some View {
         Button { handlers.runInsight(card) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Text(cause).foregroundStyle(Brand.ice)
-                Text(fix).foregroundStyle(Brand.ice)
-                    .font(.plex(13, .medium))
+                Text(cause).foregroundStyle(Look.ice)
+                Text(fix).foregroundStyle(Look.ice)
+                    .font(Look.font(13, .medium))
                 Spacer(minLength: 0)
             }
-            .font(.plex(13))
+            .font(Look.font(13))
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(12)
-            .background(ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true).fill(Brand.ink.opacity(0.92)))
+            .background(ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true).fill(Look.ink.opacity(0.92)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -364,18 +395,19 @@ struct CardView: View {
 
     // MARK: Controls
 
+    private static let close = "Close", pin = "Pin to Screen", save = "Save As…"
+    private var copyTitle: String { capture.kind == .image ? "Copy" : "Copy File" }
+
     private var controls: some View {
         GlassEffectContainer(spacing: 8) {
             VStack(spacing: 0) {
                 HStack {
-                    CircleGlassButton(symbol: "xmark", label: "Close", pointed: pointed == "Close", solid: stack.reduceTransparency) { handlers.close(card) }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controlFrames["Close"] = $0 }
+                    placed(Self.close, CircleGlassButton(symbol: "xmark", label: Self.close, pointed: pointed == Self.close, solid: stack.reduceTransparency) { handlers.close(card) })
                     Spacer()
-                    if let action = card.insight?.action { insightButton(action) }
+                    if let action = card.insight?.action { placed(action.title, insightButton(action)) }
                     Spacer()
                     if capture.kind == .image {
-                        CircleGlassButton(symbol: "pin", label: "Pin to screen", pointed: pointed == "Pin to screen", solid: stack.reduceTransparency) { handlers.pin(card) }
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controlFrames["Pin to screen"] = $0 }
+                        placed(Self.pin, CircleGlassButton(symbol: "pin", label: Self.pin, pointed: pointed == Self.pin, solid: stack.reduceTransparency) { handlers.pin(card) })
                     }
                 }
                 Spacer(minLength: 0)
@@ -384,43 +416,44 @@ struct CardView: View {
                 ZStack {
                     if card.feedback == nil {
                         HStack(spacing: 8) {
-                            PillGlassButton(title: capture.kind == .image ? "Copy" : "Copy File", prominent: true, solid: stack.reduceTransparency) { handlers.copy(card) }
-                            PillGlassButton(title: "Save As…", solid: stack.reduceTransparency) { handlers.saveAs(card) }
+                            placed(copyTitle, PillGlassButton(title: copyTitle, prominent: true, pointed: pointed == copyTitle, solid: stack.reduceTransparency) { handlers.copy(card) })
+                            placed(Self.save, PillGlassButton(title: Self.save, pointed: pointed == Self.save, solid: stack.reduceTransparency) { handlers.saveAs(card) })
                         }
                         .transition(.opacity)
                     }
                 }
                 .frame(height: 30)
                 Spacer(minLength: 0)
-                ToolRow(items: tools, pointed: pointed, solid: stack.reduceTransparency) { label, frame in controlFrames[label] = frame }
+                ToolRow(items: tools, pointed: pointed, solid: stack.reduceTransparency) { placed($0, $1) }
             }
             .padding(6)
         }
     }
 
-    private var tools: [ToolItem] {
-        var items: [ToolItem] = [ToolItem(symbol: "folder", label: "Show in Finder") { handlers.reveal(card) }]
-        switch capture.kind {
-        case .image:
-            items.append(ToolItem(symbol: "pencil.tip.crop.circle", label: "Annotate") { handlers.annotate(card) })
-            if let r = card.recognition, r.hasText {
-                items.append(ToolItem(symbol: "text.viewfinder", label: "Copy Text") { handlers.copyText(card) })
-            }
-            if card.recognition?.link != nil {
-                items.append(ToolItem(symbol: "safari", label: "Open Link from QR Code") { handlers.openLink(card) })
-            }
-            // Its place is held while the model looks, and it switches on when the description is there.
-            if card.insight != nil || card.looking {
-                items.append(ToolItem(symbol: "text.below.photo", label: "Copy Description", enabled: card.insight != nil) { handlers.copyDescription(card) })
-            }
-        case .video:
-            items.append(ToolItem(symbol: "timeline.selection", label: "Trim in QuickTime Player") { handlers.trim(card) })
-            if stack.gifskiInstalled {
-                items.append(ToolItem(symbol: "photo.stack", label: "Convert to GIF with Gifski") { handlers.gif(card) })
-            }
+    /// The name of the icon under the pointer, at once: above the row of tools, or under the button in a corner.
+    @ViewBuilder private var caption: some View {
+        let isTool = tools.contains { $0.label == pointed && $0.enabled }
+        if let pointed, isTool || pointed == Self.close || pointed == Self.pin {
+            ToolCaption(text: pointed, solid: stack.reduceTransparency)
+                .environment(\.colorScheme, stack.reduceTransparency ? colorScheme : .dark)
+                .padding(isTool ? .bottom : .top, 39)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: isTool ? .bottom : pointed == Self.close ? .topLeading : .topTrailing)
+                .id(pointed)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        items.append(ToolItem(symbol: "trash", label: "Move to Trash") { handlers.trash(card) })
-        return items
+    }
+
+    private var tools: [ToolItem] { handlers.tools(for: card, gifski: stack.gifskiInstalled) }
+
+    /// Reports where a control sits, so the one under the pointer can be found.
+    private func placed(_ label: String, _ content: some View) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stack.place(label, of: card.id, at: $0) }
+            .onDisappear { stack.place(label, of: card.id, at: nil) }
     }
 }
 
@@ -435,35 +468,36 @@ struct ToolItem: Identifiable {
 
 /// The card's tools share one clear glass capsule, the way a toolbar groups related items. The tool
 /// under the pointer lights up, and the card names it.
-struct ToolRow: View {
+struct ToolRow<Placed: View>: View {
     let items: [ToolItem]
     /// The label of the tool under the pointer.
     var pointed: String?
     var solid: Bool
-    /// Reports where each tool sits in the panel.
-    var place: (String, CGRect) -> Void = { _, _ in }
+    /// Wraps each tool so that its place in the panel is known.
+    @ViewBuilder var placed: (String, AnyView) -> Placed
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(items) { item in
-                Button(action: item.action) {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 30, height: 28)
-                        .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed == item.label && item.enabled ? 0.2 : 0)).padding(1))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableStyle())
-                .foregroundStyle(solid ? Brand.text : Brand.ice)
-                .opacity(item.enabled ? 1 : 0.35)
-                .disabled(!item.enabled)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place(item.label, $0) }
-                .accessibilityLabel(item.label)
-            }
+            ForEach(items) { item in placed(item.label, AnyView(button(item))) }
         }
         .padding(.horizontal, 4)
         .modifier(GlassCapsule(solid: solid))
         .animation(.easeOut(duration: 0.12), value: pointed)
+    }
+
+    private func button(_ item: ToolItem) -> some View {
+        Button(action: item.action) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 30, height: 28)
+                .background(Circle().fill((solid ? Look.text : Look.ice).opacity(pointed == item.label && item.enabled ? 0.2 : 0)).padding(1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .foregroundStyle(solid ? Look.text : Look.ice)
+        .opacity(item.enabled ? 1 : 0.35)
+        .disabled(!item.enabled)
+        .accessibilityLabel(item.label)
     }
 }
 
@@ -474,14 +508,14 @@ struct ToolCaption: View {
 
     var body: some View {
         Text(text)
-            .font(.plex(11, .medium))
-            .foregroundStyle(solid ? Brand.text : Brand.ice)
+            .font(Look.font(11, .medium))
+            .foregroundStyle(solid ? Look.text : Look.ice)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 9)
             .frame(height: 20)
-            .background(Capsule().fill(solid ? Brand.ground : Brand.ink.opacity(0.86)))
-            .overlay(Capsule().strokeBorder(solid ? Brand.hairline : Brand.ice.opacity(0.25), lineWidth: 0.5))
+            .background(Capsule().fill(solid ? Look.ground : Look.ink.opacity(0.86)))
+            .overlay(Capsule().strokeBorder(solid ? Look.hairline : Look.ice.opacity(0.25), lineWidth: 0.5))
     }
 }
 
@@ -495,23 +529,21 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
+/// The base of a control on the picture: a tint, or dark enough to read over anything. It lightens a step
+/// under the pointer.
 struct GlassCapsule: ViewModifier {
     var solid: Bool
     var tint: Color?
+    var lit = false
+
     func body(content: Content) -> some View {
-        if solid {
+        content
+            .background(Capsule().fill((solid && tint == nil ? Look.text : Look.ice).opacity(lit ? 0.18 : 0)))
             // Solid means solid: the opaque ground under the text colour, so a control reads over any picture.
-            content.background(Capsule().fill(tint ?? Brand.ground))
-                .overlay(Capsule().strokeBorder(Brand.hairline, lineWidth: 0.5))
-        } else if let tint {
-            content.background(Capsule().fill(tint))
-                .glassEffect(.clear.interactive(), in: Capsule())
-        } else {
-            // A dark base under clear glass, so ice labels read over a white screenshot too.
-            content.background(Capsule().fill(Brand.ink.opacity(0.62)))
-                .overlay(Capsule().strokeBorder(Brand.ice.opacity(0.25), lineWidth: 0.75))
-                .glassEffect(.clear.interactive(), in: Capsule())
-        }
+            .background(Capsule().fill(tint ?? (solid ? Look.ground : Look.ink.opacity(0.62))))
+            .overlay(Capsule().strokeBorder(solid ? Look.hairline : Look.ice.opacity(tint == nil ? 0.25 : 0), lineWidth: 0.75))
+            .glassEffect(solid ? .identity : .clear.interactive(), in: Capsule())
+            .animation(.easeOut(duration: 0.12), value: lit)
     }
 }
 
@@ -531,14 +563,13 @@ struct CircleGlassButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle())
-        .foregroundStyle(solid ? Brand.text : Brand.ice)
+        .foregroundStyle(solid ? Look.text : Look.ice)
         // A dark base under clear glass, so the glyph reads over any picture.
-        .background(Circle().fill((solid ? Brand.text : Brand.ice).opacity(pointed ? 0.2 : 0)))
-        .background(Circle().fill(solid ? Brand.ground : Brand.ink.opacity(0.62)))
-        .overlay(Circle().strokeBorder(solid ? Brand.hairline : Brand.ice.opacity(pointed ? 0.5 : 0.25), lineWidth: 0.75))
+        .background(Circle().fill((solid ? Look.text : Look.ice).opacity(pointed ? 0.2 : 0)))
+        .background(Circle().fill(solid ? Look.ground : Look.ink.opacity(0.62)))
+        .overlay(Circle().strokeBorder(solid ? Look.hairline : Look.ice.opacity(pointed ? 0.5 : 0.25), lineWidth: 0.75))
         .animation(.easeOut(duration: 0.12), value: pointed)
         .glassEffect(solid ? .identity : .clear.interactive(), in: Circle())
-        .help(label)
         .accessibilityLabel(label)
     }
 }
@@ -549,21 +580,22 @@ struct CircleGlassButton: View {
 struct PillGlassButton: View {
     let title: String
     var prominent = false
+    var pointed = false
     var solid: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.plex(13, .medium))
+                .font(Look.font(13, .medium))
                 .padding(.horizontal, 14)
                 .frame(minWidth: 72)
                 .frame(height: 30)
                 .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle())
-        .foregroundStyle(solid && !prominent ? Brand.text : Brand.ice)
-        .modifier(GlassCapsule(solid: solid, tint: prominent ? Brand.accent : nil))
+        .foregroundStyle(prominent ? Look.onAccent : solid ? Look.text : Look.ice)
+        .modifier(GlassCapsule(solid: solid, tint: prominent ? Look.accent : nil, lit: pointed))
         .accessibilityLabel(title)
     }
 }
@@ -576,19 +608,19 @@ struct FeedbackPill: View {
 
     var body: some View {
         Label {
-            Text(feedback.text).foregroundStyle(solid ? Brand.text : Brand.ice)
+            Text(feedback.text).foregroundStyle(solid ? Look.text : Look.ice)
         } icon: {
             Image(systemName: feedback.symbol)
-                .foregroundStyle(feedback.isError ? Brand.error : (solid ? Brand.text : Brand.ice))
+                .foregroundStyle(feedback.isError ? Look.failure : (solid ? Look.text : Look.ice))
                 .symbolEffect(.bounce, value: bounce)
         }
-            .font(.plex(13, .medium))
+            .font(Look.font(13, .medium))
             .symbolRenderingMode(.hierarchical)
             .padding(.horizontal, 14)
             .frame(height: 34)
             // A HUD over the picture: a dark base under clear glass, so white text reads on any image.
-            .background(Capsule().fill(solid ? Brand.ground : Brand.ink.opacity(0.7)))
-            .overlay(Capsule().strokeBorder(solid ? Brand.hairline : Brand.ice.opacity(0.25), lineWidth: 0.5))
+            .background(Capsule().fill(solid ? Look.ground : Look.ink.opacity(0.7)))
+            .overlay(Capsule().strokeBorder(solid ? Look.hairline : Look.ice.opacity(0.25), lineWidth: 0.5))
             .glassEffect(solid ? .identity : .clear, in: Capsule())
             .environment(\.colorScheme, solid ? colorScheme : .dark)
             .onAppear { bounce += 1 }
@@ -604,16 +636,16 @@ struct MissingPreview: View {
         VStack(spacing: 6) {
             Image(systemName: kind == .video ? "film" : "photo")
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Brand.textSecondary)
+                .foregroundStyle(Look.secondary)
             Text(name)
-                .font(.plexCaption)
-                .foregroundStyle(Brand.textSecondary)
+                .font(Look.font(11))
+                .foregroundStyle(Look.secondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true).fill(Brand.text.opacity(0.06)))
+        .background(ConcentricRectangle(corners: .concentric(minimum: 10), isUniform: true).fill(Look.text.opacity(0.06)))
     }
 }

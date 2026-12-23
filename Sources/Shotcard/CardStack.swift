@@ -11,8 +11,8 @@ struct CardFeedback: Equatable, Sendable {
     static func copiedText(lines: Int) -> CardFeedback {
         CardFeedback(symbol: "text.badge.checkmark", text: lines == 1 ? "Copied 1 line" : "Copied \(lines) lines")
     }
-    static let noText = CardFeedback(symbol: "text.page.slash", text: "No text found", isError: true)
     static let saved = CardFeedback(symbol: "checkmark.circle.fill", text: "Saved")
+    static func failed(_ text: String) -> CardFeedback { CardFeedback(symbol: "exclamationmark.triangle", text: text, isError: true) }
 }
 
 /// How a card leaves the stack. Each has its own exit motion.
@@ -34,6 +34,13 @@ final class CardModel: Identifiable {
     /// The fix for an error in the screenshot is open on the card.
     var showsFix = false
     var feedback: CardFeedback?
+    /// The capture went on the clipboard just now. The card says so for a moment when it arrives.
+    var justCopied = false
+    /// Something was started with the file and is not done: a pin, a move to the Trash, a Save panel. A
+    /// second click waits for the first.
+    var acting = false
+    /// Being dragged out right now.
+    var lifted = false
     /// Horizontal offset from a two-finger swipe, in points, signed toward the screen edge.
     var swipeOffset: CGFloat = 0
     var exit: CardExit = .none
@@ -52,12 +59,20 @@ final class CardModel: Identifiable {
 final class StackModel {
     var cards: [CardModel] = []
     var expanded = false
-    var hoveredID: UUID?
+    var hoveredID: UUID? { didSet { if hoveredID != oldValue { resolvePointed() } } }
     var pointerInside = false
+    /// The control under the pointer. SwiftUI sees no hover in a panel that never becomes key, so the
+    /// controls report where they are, and the one under the pointer is found here. Only a change of
+    /// control reaches the views, never every move of the pointer.
+    struct Pointed: Equatable {
+        var card: UUID
+        var label: String
+    }
+    private(set) var pointed: Pointed?
     /// Where the pointer is over the stack, in the panel's SwiftUI coordinates (origin top left), or nil
-    /// when it is not on a card. SwiftUI sees no hover in a panel that never becomes key, so the controls
-    /// are handed the pointer and light up under it themselves.
-    var pointer: CGPoint?
+    /// when it is not on a card.
+    @ObservationIgnored var pointer: CGPoint? { didSet { if pointer != oldValue { resolvePointed() } } }
+    @ObservationIgnored private var places: [UUID: [String: CGRect]] = [:]
     var corner: CardCorner = .bottomRight
     var policy = MotionPolicy()
     var reduceTransparency = false
@@ -72,6 +87,10 @@ final class StackModel {
     /// keeps its picture, so nothing fades out in plain view.
     var settlingSwipe = false
 
+    /// Cards are moving into new places. Until they rest no control shows, so a second click never lands on
+    /// the button of a card that has just slid under the pointer.
+    var shifting = false { didSet { if shifting != oldValue { resolvePointed() } } }
+
     /// Front first.
     var ordered: [CardModel] { cards.reversed() }
 
@@ -81,8 +100,26 @@ final class StackModel {
 
     func revealsControls(_ card: CardModel) -> Bool {
         if voiceOver { return true }
-        guard hoveredID == card.id, card.swipeOffset == 0 else { return false }
+        guard hoveredID == card.id, card.swipeOffset == 0, !shifting else { return false }
         return expanded || cards.count == 1 || depth(of: card) == 0
+    }
+
+    /// A control says where it sits in the panel, or that it left the card.
+    func place(_ label: String, of card: UUID, at frame: CGRect?) {
+        guard self.card(card) != nil else { return }
+        places[card, default: [:]][label] = frame
+        resolvePointed()
+    }
+
+    func forget(_ card: UUID) { places[card] = nil }
+
+    func resolvePointed() {
+        var found: Pointed?
+        if let pointer, let card = card(hoveredID), revealsControls(card), !card.showsFix,
+           let label = places[card.id]?.first(where: { $0.value.contains(pointer) })?.key {
+            found = Pointed(card: card.id, label: label)
+        }
+        if found != pointed { pointed = found }
     }
 }
 
@@ -99,6 +136,12 @@ enum StackLayout {
     static let spacing: CGFloat = 10
     static let maxCards = 4
     static let maxPeeking = 2
+
+    /// How many cards fit a display when they fan out, so the oldest never leaves the top of a low one.
+    static func capacity(visibleHeight: CGFloat) -> Int {
+        min(maxCards, max(1, Int((visibleHeight - screenInset + spacing) / (cardSize.height + spacing))))
+    }
+
     /// Distance from the screen's visible edges.
     static let screenInset: CGFloat = 14
 

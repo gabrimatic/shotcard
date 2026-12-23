@@ -28,10 +28,10 @@ struct CopyLatestCaptureIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let app = AppDelegate.shared else { throw ShotcardIntentError.notRunning }
-        guard let url = app.latestCapture(), let kind = CaptureMatcher.extensionKind(url) else {
+        guard let url = await app.latestCapture(), let kind = CaptureMatcher.extensionKind(url) else {
             throw ShotcardIntentError.noCapture
         }
-        guard Clipboard.copy(url, kind: kind) else { throw ShotcardIntentError.unreadable }
+        guard await Clipboard.copy(url, kind: kind) else { throw ShotcardIntentError.unreadable }
         return .result(dialog: "Copied \(url.deletingPathExtension().lastPathComponent).")
     }
 }
@@ -62,7 +62,7 @@ struct CopyTextFromImageIntent: AppIntent {
                 url = t
             }
         } else {
-            guard let latest = AppDelegate.shared?.latestCapture(kind: .image) else { throw ShotcardIntentError.noCapture }
+            guard let latest = await AppDelegate.shared?.latestCapture(kind: .image) else { throw ShotcardIntentError.noCapture }
             url = latest
         }
         defer { if let temp { try? FileManager.default.removeItem(at: temp) } }
@@ -83,8 +83,8 @@ struct PinLatestScreenshotIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let app = AppDelegate.shared else { throw ShotcardIntentError.notRunning }
-        guard let url = app.latestCapture(kind: .image) else { throw ShotcardIntentError.noCapture }
-        guard PinController.shared.pin(url: url) != nil else { throw ShotcardIntentError.unreadable }
+        guard let url = await app.latestCapture(kind: .image) else { throw ShotcardIntentError.noCapture }
+        guard await PinController.shared.pin(url: url) else { throw ShotcardIntentError.unreadable }
         return .result()
     }
 }

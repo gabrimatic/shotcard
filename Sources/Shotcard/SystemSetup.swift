@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 
 /// The macOS screenshot settings Shotcard depends on: captures saved to Downloads, and the
 /// system's own floating thumbnail off (with it on, macOS holds each file back for about
@@ -34,6 +35,11 @@ struct CaptureSetup: Equatable, Sendable {
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
     }
 
+    /// The last part of a folder's path. macOS saves to the desktop when nothing is set.
+    static func folderName(_ path: String?) -> String {
+        normalize(path).map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Desktop"
+    }
+
     func savesTo(_ folder: URL) -> Bool {
         let target = folder.standardizedFileURL.path
         return Self.normalize(screenshotFolder) == target && Self.normalize(recordingFolder) == target
@@ -66,26 +72,59 @@ struct CaptureSetup: Equatable, Sendable {
     }
 }
 
+/// The capture settings of macOS as they are now, for the welcome window, Settings and the menu.
+@MainActor @Observable
+final class CaptureSettings {
+    static let shared = CaptureSettings()
+
+    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+    private(set) var now = CaptureSetup.read()
+    /// Where the watch on the folder stands, for what the windows say.
+    var watch = FolderStatus.idle
+
+    /// What keeps new captures from being copied although access is allowed, or nil.
+    var trouble: (title: String, detail: String)? {
+        switch watch {
+        case .waiting: return ("Waiting for the Downloads folder", "macOS has not opened it for Shotcard yet. If a question about Downloads is on your screen, answer it. Captures are copied from then on.")
+        case .missing: return ("The Downloads folder is not there", "Shotcard looks for it every few seconds and carries on when it is back.")
+        case .idle, .watching, .refused: return nil
+        }
+    }
+
+    /// Everything the way Shotcard needs it.
+    var isReady: Bool { now.isReady(for: folder) }
+    /// Captures reach the folder Shotcard watches, with or without the floating thumbnail.
+    var reachesShotcard: Bool { now.savesTo(folder) && now.savesFiles }
+
+    /// Where captures go when they do not reach Shotcard, in one or two words.
+    var destination: String {
+        if let name = now.targetName { return name }
+        let target = CaptureSetup.normalize(folder.path)
+        let away = [now.screenshotFolder, now.recordingFolder].first { CaptureSetup.normalize($0) != target } ?? nil
+        return CaptureSetup.folderName(away)
+    }
+
+    /// One line on what is in the way, or that nothing is.
+    var line: String {
+        if isReady { return "Captures are saved to Downloads at once. Shift-Command-3, 4 and 5 work as always." }
+        if !reachesShotcard { return "macOS sends captures to \(destination) right now. Set Up saves them to Downloads, with the floating thumbnail off." }
+        return "The floating thumbnail holds each capture back for a few seconds. Set Up turns it off."
+    }
+
+    func refresh() {
+        let read = CaptureSetup.read()
+        if read != now { now = read }
+    }
+
+    /// Runs only when the user presses Set Up.
+    func setUp() {
+        CaptureSetup.apply(folder: folder)
+        refresh()
+    }
+}
+
+/// Gifski, a separate app that turns a recording into a GIF. Shotcard only hands it the file.
 @MainActor
 enum GifskiLauncher {
-    static let bundleID = "com.sindresorhus.Gifski"
-
-    /// Where Gifski is, and how a file is handed to it.
-    static var locate: () -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
-    static var hand: (URL, URL) -> Void = { file, app in
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: config)
-    }
-
-    static var appURL: URL? { locate() }
-    static var isInstalled: Bool { appURL != nil }
-
-    /// Opens the recording in Gifski. Returns false when Gifski is not installed.
-    @discardableResult
-    static func open(_ url: URL) -> Bool {
-        guard let app = appURL else { return false }
-        hand(url, app)
-        return true
-    }
+    static var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.sindresorhus.Gifski") }
 }

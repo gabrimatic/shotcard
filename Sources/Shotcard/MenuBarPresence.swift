@@ -25,21 +25,16 @@ final class MenuBarPresence {
     @ObservationIgnored private weak var watched: NSWindow?
     @ObservationIgnored private var frameObservation: NSKeyValueObservation?
     @ObservationIgnored private var item: () -> NSStatusItem? = { nil }
-    @ObservationIgnored private var screens: () -> [CGRect] = { NSScreen.screens.map(\.frame) }
-    @ObservationIgnored var onChange: ((Bool) -> Void)?
 
     /// A status item window that sits on a display with the height of the menu bar. A frame
     /// of zero height (the system keeps the item out) or one off every display (a menu bar
     /// manager moved it away) is not shown.
-    nonisolated static func isDisplayed(frame: CGRect?, screens: [CGRect]) -> Bool {
+    private static func isDisplayed(_ frame: CGRect?) -> Bool {
         guard let frame, frame.width >= 1, frame.height >= 1 else { return false }
-        return screens.contains { $0.intersects(frame) }
+        return NSScreen.screens.contains { $0.frame.intersects(frame) }
     }
 
-    func attach(to statusItem: @escaping () -> NSStatusItem?, screens: (() -> [CGRect])? = nil) {
-        item = statusItem
-        if let screens { self.screens = screens }
-    }
+    func attach(to statusItem: @escaping () -> NSStatusItem?) { item = statusItem }
 
     /// Looks at the item now and starts following its window, so a change in System Settings
     /// shows up without polling.
@@ -48,7 +43,7 @@ final class MenuBarPresence {
             watched = nil
             frameObservation = nil
             hasChecked = true
-            if !isShown { isShown = true; onChange?(true) }
+            if !isShown { isShown = true }
             return
         }
         let window = item()?.button?.window
@@ -58,16 +53,12 @@ final class MenuBarPresence {
                 Task { @MainActor in self?.refresh() }
             }
         }
-        let shown = Self.isDisplayed(frame: window?.frame, screens: screens())
+        let shown = Self.isDisplayed(window?.frame)
         hasChecked = true
-        guard shown != isShown else { return }
-        isShown = shown
-        onChange?(shown)
+        if shown != isShown { isShown = shown }
     }
 
-    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!
-
     static func openSystemSettings() {
-        NSWorkspace.shared.open(settingsURL)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") { NSWorkspace.shared.open(url) }
     }
 }

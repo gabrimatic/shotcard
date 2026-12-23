@@ -1,7 +1,6 @@
 import AVFoundation
 import AppKit
 import ImageIO
-import os
 
 /// One capture as the card shows it. Pixel data stays a small thumbnail; the full image is
 /// read from disk only when it is copied, pinned or edited.
@@ -36,7 +35,7 @@ struct Capture: Identifiable, Sendable {
 }
 
 enum CaptureLoader {
-    private static let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "loader")
+    private static let log = AppFacts.log("loader")
     static let thumbnailMax = 900
     /// More pixels than any display has (an 8K panel has 33 million).
     static let maxPixels: Double = 100_000_000

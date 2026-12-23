@@ -19,41 +19,38 @@ struct MotionPolicy: Equatable, Sendable {
                             hot: info.thermalState == .serious || info.thermalState == .critical)
     }
 
-    /// The card's entrance and exit.
-    var arrival: Animation { full ? .bouncy(duration: 0.5, extraBounce: 0.08) : .easeOut(duration: 0.18) }
+    /// A card's entrance: one overshoot, at rest within half a second.
+    var arrival: Animation { full ? .spring(duration: 0.4, bounce: 0.24) : .easeOut(duration: 0.18) }
     /// Layout changes inside the stack: fan out, collapse, a card leaving.
-    var layout: Animation { full ? .snappy(duration: 0.34) : .easeInOut(duration: 0.18) }
+    var layout: Animation { full ? .snappy(duration: 0.3) : .easeInOut(duration: 0.18) }
     /// Hover reveal and small state changes.
-    var reveal: Animation { full ? .smooth(duration: 0.22) : .easeInOut(duration: 0.15) }
+    var reveal: Animation { full ? .smooth(duration: 0.18) : .easeInOut(duration: 0.12) }
     /// A swipe that falls short springs back with a little overshoot.
-    var settle: Animation { full ? .bouncy(duration: 0.4, extraBounce: 0.1) : .easeOut(duration: 0.15) }
+    var settle: Animation { full ? .spring(duration: 0.34, bounce: 0.28) : .easeOut(duration: 0.15) }
 }
 
-enum HapticEvent: String, Sendable {
-    /// A swipe crossed the dismiss threshold, either way.
-    case threshold
-    /// Pin opacity reached its floor or 100 %.
-    case limit
-    /// A pin window opened, or an action committed.
-    case commit
-}
-
-@MainActor
-protocol HapticPerforming: AnyObject {
-    func perform(_ event: HapticEvent)
+extension Look {
+    /// A real failure, the one place a colour outside the palette is used.
+    static let failure = Color(nsColor: .systemRed)
 }
 
 /// Force Touch trackpad feedback. Felt only while a finger rests on the trackpad, which is
 /// exactly when a swipe or scroll is happening.
 @MainActor
-final class Haptics: HapticPerforming {
+final class Haptics {
     static let shared = Haptics()
-    var override: HapticPerforming?
-    var isEnabled: () -> Bool = { AppSettings.shared.haptics }
 
-    func perform(_ event: HapticEvent) {
-        guard isEnabled() else { return }
-        if let override { override.perform(event); return }
+    enum Event {
+        /// A swipe crossed the dismiss threshold, either way.
+        case threshold
+        /// Pin opacity reached its floor or 100 %.
+        case limit
+        /// A pin was set down.
+        case commit
+    }
+
+    func perform(_ event: Event) {
+        guard AppSettings.shared.haptics else { return }
         let pattern: NSHapticFeedbackManager.FeedbackPattern
         switch event {
         case .threshold: pattern = .alignment

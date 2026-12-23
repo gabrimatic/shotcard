@@ -18,6 +18,9 @@ set -euo pipefail
 
 REPO="gabrimatic/shotcard"
 BUNDLE_ID="info.gabrimatic.shotcard"
+# Releases are signed with this certificate from 1.1.0 on, so an update keeps its permissions.
+CERTIFICATE="af886396ab83ddd65e76624977d031066311e58b"
+CERTIFICATE_SINCE="1.1.0"
 BASE_URL="${SHOTCARD_BASE_URL:-https://github.com/$REPO/releases/download}"
 MIN_MACOS=26
 OPEN_APP=true
@@ -138,6 +141,11 @@ ditto -x -k "$WORK/$ZIP_NAME" "$WORK/unpacked" || fail "Could not unpack $ZIP_NA
 NEW_APP="$WORK/unpacked/Shotcard.app"
 [[ -d "$NEW_APP" ]] || fail "$ZIP_NAME does not contain Shotcard.app. Nothing was installed."
 codesign --verify --strict --deep "$NEW_APP" 2>/dev/null || fail "Shotcard.app in the download has a broken signature. Nothing was installed."
+if [[ "$(printf '%s\n%s\n' "$CERTIFICATE_SINCE" "$VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" == "$CERTIFICATE_SINCE" ]]; then
+  codesign --verify -R="identifier \"$BUNDLE_ID\" and certificate leaf = H\"$CERTIFICATE\"" "$NEW_APP" 2>/dev/null \
+    || fail "Shotcard.app in the download is not signed by this project. Nothing was installed."
+  say "  Signature verified"
+fi
 FOUND_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW_APP/Contents/Info.plist" 2>/dev/null || true)"
 [[ "$FOUND_ID" == "$BUNDLE_ID" ]] || fail "The app in the download is not Shotcard (bundle id '$FOUND_ID'). Nothing was installed."
 
@@ -185,7 +193,7 @@ fi
 
 say ""
 if [[ "$OPEN_APP" == true ]]; then
-  say "${GREEN}Done.${NC} Shotcard is open. Its welcome window explains the one permission it needs: access to your Downloads folder."
+  say "${GREEN}Done.${NC} Shotcard is open. Its welcome window shows the two steps it needs: access to Downloads, and where macOS saves captures."
 else
   say "${GREEN}Done.${NC} Shotcard is in $INSTALL_DIR."
 fi

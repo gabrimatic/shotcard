@@ -1,62 +1,50 @@
 import AppKit
-import os
 
 /// From a new file in the watched folder to the clipboard and a card.
 @MainActor
 final class CapturePipeline {
-    let folder: URL
-    let pasteboard: NSPasteboard
     let cards: CardStackController
-    var isPaused: () -> Bool = { AppSettings.shared.effectivelyPaused }
-    var showsCard: () -> Bool = { AppSettings.shared.showCard }
-    var recognizes: () -> Bool = { AppSettings.shared.recognizeText }
-    /// Problem reported by the watcher, or nil when the folder is readable.
-    private(set) var folderProblem: String?
-    var onFolderProblemChange: ((String?) -> Void)?
-    /// Every capture handled, newest last.
-    private(set) var handled: [URL] = []
-    var onHandled: ((URL) -> Void)?
+    private let settings = AppSettings.shared
+    private let pasteboard = NSPasteboard.general
+    private let watcher: FolderWatcher
+    /// Where the watch on Downloads stands.
+    private(set) var folder = FolderStatus.idle
+    var onFolderChange: (() -> Void)?
+    /// Captures are numbered as they arrive. A recording that takes seconds to become readable never
+    /// replaces a newer screenshot on the clipboard.
+    private var arrivals = 0
+    private var lastCopied = 0
+    /// The newest capture that was handled, under the name it has now.
+    private var lastHandled: URL?
+    private let log = AppFacts.log("pipeline")
 
-    private var watcher: FolderWatcher?
-    private let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "pipeline")
-
-    init(folder: URL, pasteboard: NSPasteboard = .general, cards: CardStackController) {
-        self.folder = folder
-        self.pasteboard = pasteboard
+    init(folder: URL, cards: CardStackController) {
         self.cards = cards
-    }
-
-    /// True once the watcher runs. The first start is where macOS asks for access to the folder.
-    var isRunning: Bool { watcher != nil }
-
-    func start(retryDelay: TimeInterval = 5) {
-        guard watcher == nil else { return }
-        let watcher = FolderWatcher(folder: folder, retryDelay: retryDelay, onNewEntry: { [weak self] url in
-            Task { @MainActor in self?.candidateAppeared(url) }
-        }, onStatus: { [weak self] problem in
-            Task { @MainActor in
-                guard let self else { return }
-                self.folderProblem = problem
-                self.onFolderProblemChange?(problem)
+        let entries = AsyncStream.makeStream(of: URL.self), states = AsyncStream.makeStream(of: FolderStatus.self)
+        watcher = FolderWatcher(folder: folder, onNewEntry: { entries.continuation.yield($0) }, onStatus: { states.continuation.yield($0) })
+        Task { [weak self] in for await url in entries.stream { self?.candidateAppeared(url) } }
+        Task { [weak self] in
+            for await state in states.stream {
+                guard let self, self.folder != state else { continue }
+                self.folder = state
+                self.onFolderChange?()
             }
-        })
-        self.watcher = watcher
-        watcher.start()
+        }
     }
 
-    func stop() {
-        watcher?.stop()
-        watcher = nil
-    }
+    /// Starts the watch, or tries again after a refusal. The first start is where macOS asks for access.
+    func start() { watcher.start() }
 
-    func candidateAppeared(_ url: URL) {
-        guard !url.lastPathComponent.hasPrefix("."), CaptureMatcher.extensionKind(url) != nil, !isPaused() else { return }
-        Task { await process(url) }
+    private func candidateAppeared(_ url: URL) {
+        guard !url.lastPathComponent.hasPrefix("."), CaptureMatcher.extensionKind(url) != nil, !settings.effectivelyPaused else { return }
+        arrivals += 1
+        let number = arrivals
+        Task { await process(url, number: number) }
     }
 
     /// Waits for the file to finish writing, checks it really is a capture, then copies it and
     /// shows its card. The heavy reading runs off the main thread.
-    func process(_ url: URL) async {
+    private func process(_ url: URL, number: Int) async {
         let isVideo = CaptureMatcher.extensionKind(url) == .video
         let stable = await Task.detached(priority: .userInitiated) {
             await CaptureLoader.waitUntilStable(url, timeout: isVideo ? 30 : 4)
@@ -74,35 +62,69 @@ final class CapturePipeline {
             log.info("skipped \(url.lastPathComponent, privacy: .public): same capture as one just handled")
             return
         }
-        let capture: Capture
-        var data: Data?
+        guard let (capture, payload) = await read(url, kind: kind) else {
+            log.error("unreadable image \(url.lastPathComponent, privacy: .public)")
+            return
+        }
+        guard !settings.effectivelyPaused else { return }
+        if number > lastCopied { lastHandled = url }
+        var copied = false
+        if number > lastCopied {
+            copied = payload.map { Clipboard.copy($0, to: pasteboard) } ?? false
+            lastCopied = number
+            log.info("captured \(url.lastPathComponent, privacy: .public) copied=\(copied, privacy: .public) preview=\(capture.thumbnail != nil, privacy: .public)")
+        } else {
+            log.info("captured \(url.lastPathComponent, privacy: .public) after a newer capture, clipboard left alone")
+        }
+        let failed = number == lastCopied && !copied
+        // With cards off, a copy that failed still shows one: nobody should paste an old picture unaware.
+        guard settings.showCard || failed else { return }
+        let card = cards.present(capture, copied: number == lastCopied ? copied : nil)
+        readContents(of: card)
+    }
+
+    /// The picture for the card and what goes on the clipboard, both read off the main thread.
+    private func read(_ url: URL, kind: CaptureKind) async -> (Capture, Clipboard.Payload?)? {
         switch kind {
         case .image:
-            guard let loaded = await Task.detached(priority: .userInitiated, operation: { CaptureLoader.loadImage(url) }).value else {
-                log.error("unreadable image \(url.lastPathComponent, privacy: .public)")
-                return
-            }
-            capture = loaded.0
-            data = loaded.1
+            return await Task.detached(priority: .userInitiated) {
+                CaptureLoader.loadImage(url).map { ($0.0, Clipboard.payload(for: url, kind: .image, data: $0.1)) }
+            }.value
         case .video:
-            capture = await CaptureLoader.loadVideoWhenReadable(url)
-        }
-        guard !isPaused() else { return }
-        let ok = Clipboard.copy(url, kind: kind, imageData: data, to: pasteboard)
-        data = nil
-        log.info("captured \(url.lastPathComponent, privacy: .public) copied=\(ok, privacy: .public) preview=\(capture.thumbnail != nil, privacy: .public)")
-        handled.append(url)
-        onHandled?(url)
-        guard showsCard() else { return }
-        let card = cards.present(capture)
-        // A PDF capture has no pixels for Vision or the model to read.
-        if kind == .image && recognizes() && url.pathExtension.lowercased() != "pdf" {
-            recognize(card)
+            return (await CaptureLoader.loadVideoWhenReadable(url), Clipboard.Payload(url: url))
         }
     }
 
+    // MARK: Bringing a card back
+
+    enum LatestError: Error { case none, unreadable }
+    private var fetching = false
+
+    /// Shows the card of the newest capture in the folder once more, with all its actions. The clipboard
+    /// stays as it is.
+    func showLatest() async throws(LatestError) {
+        // Two quick clicks in the menu are one wish.
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
+        let folder = watcher.folder, last = lastHandled
+        guard let url = await Task.detached(priority: .userInitiated, operation: { CaptureMatcher.latest(in: folder, or: last) }).value,
+              let kind = CaptureMatcher.extensionKind(url) else { throw .none }
+        if cards.bringForward(url) { return }
+        guard let (capture, _) = await read(url, kind: kind) else { throw .unreadable }
+        readContents(of: cards.present(capture, copied: nil))
+    }
+
+    // MARK: Reading what is on it
+
+    /// A PDF capture has no pixels for Vision or the model to read.
+    private func readContents(of card: CardModel) {
+        guard card.capture.kind == .image, settings.recognizeText, card.capture.url.pathExtension.lowercased() != "pdf" else { return }
+        recognize(card)
+    }
+
     /// Runs Vision on a card's image in the background; the card offers Copy Text once done.
-    func recognize(_ card: CardModel) {
+    private func recognize(_ card: CardModel) {
         let url = card.capture.url
         Task { [weak self, weak card] in
             let result = await Task.detached(priority: .utility) { await TextRecognizer.recognize(url: url) }.value
@@ -120,7 +142,7 @@ final class CapturePipeline {
     /// it is skipped: after a burst of captures the model does not work through screenshots nobody is
     /// looking at.
     private func queueLook(at card: CardModel, recognition: Recognition) {
-        guard #available(macOS 27.0, *), AppSettings.shared.readShots, ShotReader.canRead else { return }
+        guard #available(macOS 27.0, *), settings.readShots, ShotReader.canRead else { return }
         card.looking = true
         let url = card.capture.url
         let previous = lookTurn
@@ -143,7 +165,7 @@ final class CapturePipeline {
     /// card has left still gets its description for Spotlight.
     private func look(at card: CardModel?, url queued: URL, recognition: Recognition) async {
         defer { card?.looking = false }
-        guard #available(macOS 27.0, *), AppSettings.shared.readShots, ShotReader.canRead else { return }
+        guard #available(macOS 27.0, *), settings.readShots, ShotReader.canRead else { return }
         let source = card?.capture.url ?? queued
         guard FileManager.default.fileExists(atPath: source.path),
               let insight = await ShotReader.read(url: source, recognition: recognition) else { return }
@@ -153,11 +175,11 @@ final class CapturePipeline {
         // A card that left the stack handed its path to a pin, an editor or Finder, and a card being
         // dragged holds it too: the file stays where they expect it. A card on its way out counts as
         // gone from the moment it is told to leave (its exit is set at once, the stack follows a moment later).
-        if let card, AppSettings.shared.nameShots, cards.busy == 0, card.exit == .none, cards.stack.card(card.id) != nil,
+        if let card, settings.nameShots, cards.busy == 0, card.exit == .none, cards.stack.card(card.id) != nil,
            let renamed = ShotFiler.rename(url, to: insight.name) {
             Clipboard.fileMoved(from: url, to: renamed, on: pasteboard)
             card.capture.url = renamed
-            if let index = handled.lastIndex(of: url) { handled[index] = renamed }
+            if lastHandled == url { lastHandled = renamed }
             url = renamed
         }
         ShotFiler.describe(url, insight.caption)

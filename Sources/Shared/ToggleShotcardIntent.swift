@@ -7,12 +7,9 @@ struct ToggleShotcardIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Shotcard"
     static let description = IntentDescription("Pauses Shotcard when it is on, and resumes it when it is paused.")
 
-    #if SHOTCARD_SDK_27
-    /// Run in the main app only, never in an extension. The API comes with the macOS 27 SDK
-    /// (Xcode 27), and build.sh sets the flag from the SDK version.
+    /// Run in the main app only, never in an extension.
     @available(macOS 27.0, *)
     static var allowedExecutionTargets: IntentExecutionTargets { .main }
-    #endif
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {

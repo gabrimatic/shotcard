@@ -76,12 +76,14 @@ enum CaptureMatcher {
         return isFresh(url, now: now, kind: kind) ? kind : nil
     }
 
-    /// The newest capture in a folder, by the same rules minus freshness, for Shortcuts.
-    static func latest(in folder: URL, kind wanted: CaptureKind? = nil) -> URL? {
+    /// The newest capture in a folder, by the same rules minus freshness. `known` is one that was handled
+    /// already and counts whatever its name is now.
+    static func latest(in folder: URL, kind wanted: CaptureKind? = nil, or known: URL? = nil) -> URL? {
         let keys: [URLResourceKey] = [.creationDateKey]
         guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
                                                                          options: [.skipsHiddenFiles]) else { return nil }
         let captures = entries.filter { url in
+            if let known, url.lastPathComponent == known.lastPathComponent { return true }
             guard let k = extensionKind(url), wanted == nil || k == wanted, isRegularFile(url) else { return false }
             if hasXattr(url, "com.apple.quarantine") { return false }
             return hasCaptureName(url.lastPathComponent) || hasXattr(url, "com.apple.metadata:kMDItemIsScreenCapture")

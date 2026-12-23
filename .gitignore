@@ -12,3 +12,6 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# Working notes
+.scratchpad/

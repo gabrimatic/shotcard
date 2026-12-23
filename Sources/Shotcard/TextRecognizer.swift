@@ -1,6 +1,5 @@
 import Foundation
 import Vision
-import os
 
 /// What Vision found in a screenshot.
 struct Recognition: Sendable, Equatable {
@@ -17,7 +16,7 @@ struct Recognition: Sendable, Equatable {
 
 /// On-device text and QR recognition with Vision. Nothing leaves the Mac.
 enum TextRecognizer {
-    private static let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "vision")
+    private static let log = AppFacts.log("vision")
 
     static func recognize(url: URL) async -> Recognition {
         var text = RecognizeTextRequest()

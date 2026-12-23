@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import VisionKit
-import os
 
 @MainActor @Observable
 final class PinModel {
@@ -10,9 +9,12 @@ final class PinModel {
     /// The picture's size in points, so a copy of it pastes at the size of the capture.
     let pointSize: CGSize
     var hovering = false
+    /// The pointer is on the close button.
+    var overClose = false
     var opacity: Double = 1
-    /// Shows the opacity readout for a moment after it changes.
-    var showOpacity = false
+    /// What the pin says for a moment: its opacity after a change, or that it was copied.
+    private(set) var note: String?
+    @ObservationIgnored private var noteTask: Task<Void, Never>?
     var reduceTransparency = false
     /// Live Text over the picture, once VisionKit has read it.
     @ObservationIgnored var liveText: PinLiveText?
@@ -24,12 +26,27 @@ final class PinModel {
     }
 
     static let minOpacity = 0.2
+    var percent: String { "\(Int((opacity * 100).rounded()))%" }
+
+    func flash(_ text: String) {
+        note = text
+        noteTask?.cancel()
+        noteTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            if !Task.isCancelled { self?.note = nil }
+        }
+    }
 }
 
 /// A screenshot pinned above every window: framed in glass, moved by dragging anywhere,
 /// resized from its edges or with a pinch, made see-through with a two-finger scroll.
 final class PinPanel: NSPanel {
+    /// The least a pin can be shrunk to: its long side stays at 96 points, or its short side at 24.
+    let least: CGSize
+
     init(size: CGSize) {
+        let shrink = min(1, max(96 / max(size.width, size.height), 24 / min(size.width, size.height)))
+        least = CGSize(width: size.width * shrink, height: size.height * shrink)
         super.init(contentRect: CGRect(origin: .zero, size: size),
                    styleMask: [.borderless, .resizable, .nonactivatingPanel], backing: .buffered, defer: true)
         isFloatingPanel = true
@@ -42,8 +59,10 @@ final class PinPanel: NSPanel {
         isOpaque = false
         hasShadow = true
         isMovableByWindowBackground = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        minSize = CGSize(width: 96, height: 72)
+        // Joining all applications keeps a pin in place in Stage Manager while a window of Shotcard is open:
+        // the app is a regular one then, and its other windows go to the strip when it steps back.
+        collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
+        minSize = least
         setAccessibilityLabel("Pinned screenshot")
     }
 
@@ -52,7 +71,7 @@ final class PinPanel: NSPanel {
     /// A press on a pin that is not key yet would only make it key, and the drag that follows would
     /// select nothing. The pin takes the keyboard first, so the first drag over text selects it.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
+        if event.type == .leftMouseDown, !isKeyWindow { makeKeyAndOrderFront(nil) }
         super.sendEvent(event)
     }
 }
@@ -61,7 +80,8 @@ final class PinHostingView: NSHostingView<PinView> {
     var onScroll: ((NSEvent) -> Void)?
     var onMagnify: ((NSEvent) -> Void)?
     var onKey: ((NSEvent) -> Bool)?
-    var onHover: ((Bool) -> Void)?
+    /// The pointer over the pin, in this view's coordinates, or nil once it left.
+    var onPointer: ((CGPoint?) -> Void)?
     var menuProvider: (() -> NSMenu)?
     /// Where the pin's own controls are right now (the close button while it shows), in this view's coordinates.
     var controlFrames: () -> [CGRect] = { [] }
@@ -73,17 +93,23 @@ final class PinHostingView: NSHostingView<PinView> {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas where area.owner === self && area.userInfo?["pin"] != nil { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: ["pin": true]))
     }
 
-    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); onHover?(true) }
-    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); onHover?(false) }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); onPointer?(convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); onPointer?(convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); onPointer?(nil) }
     override func scrollWheel(with event: NSEvent) { onScroll?(event) }
     override func magnify(with event: NSEvent) { onMagnify?(event) }
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }
+    }
+
+    /// Command keys come this way first, before the menu bar's Close and Copy can take them.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        window?.isKeyWindow == true && event.modifierFlags.contains(.command) && onKey?(event) == true || super.performKeyEquivalent(with: event)
     }
 
     /// A press on the picture moves the pin. The system does not start that move by itself for a hosting
@@ -115,7 +141,7 @@ final class PinLiveText: NSView, ImageAnalysisOverlayViewDelegate {
     /// close button while it shows), so a click there never starts a text selection.
     var reserved: () -> [CGRect] = { [] }
     private var task: Task<Void, Never>?
-    private static let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "livetext")
+    private static let log = AppFacts.log("livetext")
 
     init(imageSize: CGSize, inset: CGFloat) {
         self.imageSize = imageSize
@@ -238,51 +264,71 @@ struct PinView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if model.reduceTransparency {
-                    shape.fill(Brand.ground)
+                    shape.fill(Look.ground)
                 } else {
                     Color.clear.glassEffect(.regular, in: shape)
                 }
             }
             .opacity(model.opacity)
-            CircleGlassButton(symbol: "xmark", label: "Close pin", solid: model.reduceTransparency, action: close)
+            CircleGlassButton(symbol: "xmark", label: "Close pin", pointed: model.overClose, solid: model.reduceTransparency, action: close)
                 // Esc and Command-W close a pin from the keyboard, so the button takes no focus ring.
                 .focusable(false)
                 .padding(Self.closeButtonPadding)
                 .opacity(model.hovering ? 1 : 0)
                 .allowsHitTesting(model.hovering)
-            if model.showOpacity {
+            if let note = model.note {
                 // A HUD over any picture: a dark base under clear glass, white text.
-                Text("\(Int((model.opacity * 100).rounded()))%")
-                    .font(.plex(13, .medium).monospacedDigit())
-                    .foregroundStyle(model.reduceTransparency ? Brand.text : Brand.ice)
+                Text(note)
+                    .font(Look.font(13, .medium).monospacedDigit())
+                    .foregroundStyle(model.reduceTransparency ? Look.text : Look.ice)
                     .contentTransition(.numericText(value: model.opacity))
                     .padding(.horizontal, 12)
                     .frame(height: 28)
-                    .background(Capsule().fill(model.reduceTransparency ? Brand.ground : Brand.ink.opacity(0.78)))
-                    .overlay(Capsule().strokeBorder(model.reduceTransparency ? Brand.hairline : Brand.ice.opacity(0.25), lineWidth: 0.5))
+                    .background(Capsule().fill(model.reduceTransparency ? Look.ground : Look.ink.opacity(0.78)))
+                    .overlay(Capsule().strokeBorder(model.reduceTransparency ? Look.hairline : Look.ice.opacity(0.25), lineWidth: 0.5))
                     .glassEffect(model.reduceTransparency ? .identity : .clear, in: Capsule())
                     .environment(\.colorScheme, model.reduceTransparency ? colorScheme : .dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .allowsHitTesting(false)
-                    .accessibilityLabel("Opacity \(Int((model.opacity * 100).rounded())) percent")
             }
         }
         .containerShape(shape)
         .animation(.smooth(duration: 0.2), value: model.hovering)
-        .animation(.smooth(duration: 0.2), value: model.showOpacity)
+        .animation(.smooth(duration: 0.2), value: model.note)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Close") { close() }
     }
 }
 
 @MainActor
 final class PinController {
     static let shared = PinController()
-    private(set) var pins: [(panel: PinPanel, model: PinModel)] = []
-    var windowLevel: NSWindow.Level = .floating
-    /// Live Text follows the "Find text and QR codes" setting.
-    var recognizesText: () -> Bool = { AppSettings.shared.recognizeText }
+    private var pins: [(panel: PinPanel, model: PinModel)] = []
+    private var observers: [NSObjectProtocol] = []
 
-    static let cascadeStep: CGFloat = 24
+    private static let cascadeStep: CGFloat = 24
+
+    private init() {
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bringBack() }
+        })
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                self?.pins.forEach { $0.model.reduceTransparency = solid }
+            }
+        })
+    }
+
+    /// A pin whose display went away comes to one that is there.
+    private func bringBack() {
+        let areas = NSScreen.screens.map(\.visibleFrame)
+        for (panel, _) in pins where !areas.contains(where: { $0.intersection(panel.frame).width > 40 && $0.intersection(panel.frame).height > 24 }) {
+            guard let area = NSScreen.main?.visibleFrame ?? areas.first else { return }
+            panel.setFrameOrigin(Self.origin(for: panel.frame.size, after: nil, in: area))
+        }
+    }
 
     /// Where a new pin of `size` opens: centered a little high on an empty screen, otherwise one
     /// step down and to the right of the newest pin. When that would leave the screen, it starts
@@ -299,30 +345,35 @@ final class PinController {
         return clamped(next)
     }
 
-    /// Pins the image at `url`. Returns nil when the file cannot be read.
-    @discardableResult
-    func pin(url: URL, near visibleFrame: CGRect? = nil, show: Bool = true) -> PinPanel? {
+    /// Pins the image at `url`. False when the file cannot be read.
+    func pin(url: URL) async -> Bool {
         let screen = CardStackController.screenUnderPointer()
-        let visible = visibleFrame ?? screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let scale = screen?.backingScaleFactor ?? 2
         let maxPixel = Int(max(visible.width, visible.height) * scale)
-        guard let image = CaptureLoader.fullImage(url, maxPixel: maxPixel) else { return nil }
-        let points = CaptureLoader.pointSize(url) ?? CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (CGImage, CGSize?)? in
+            CaptureLoader.fullImage(url, maxPixel: maxPixel).map { ($0, CaptureLoader.pointSize(url)) }
+        }.value
+        guard let (image, own) = loaded else { return false }
+        let points = own ?? CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         let size = Self.initialSize(imagePoints: points, visible: visible)
         let model = PinModel(url: url, image: image, pointSize: points)
         model.reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let panel = PinPanel(size: size)
-        panel.level = windowLevel
         panel.contentAspectRatio = size
         let host = PinHostingView(rootView: PinView(model: model, close: { [weak self, weak panel] in
             if let panel { self?.close(panel) }
         }))
-        host.onHover = { model.hovering = $0 }
+        host.onPointer = { [weak model, weak host] point in
+            guard let model, let host else { return }
+            let over = point.map(PinView.closeButtonFrame(in: host.bounds, flipped: host.isFlipped).contains) ?? false
+            if model.hovering != (point != nil) { model.hovering = point != nil }
+            if model.overClose != over { model.overClose = over }
+        }
         // The panel owns this view, so the view's closures hold the panel weakly: a closed pin lets go
         // of its window and its picture.
-        host.onScroll = { [weak self, weak panel] event in
-            guard let panel else { return }
-            self?.scroll(event, model: model, panel: panel)
+        host.onScroll = { [weak self, weak model] event in
+            if let model { self?.scroll(event, model: model) }
         }
         host.onMagnify = { [weak self, weak panel] event in
             guard let panel else { return }
@@ -338,7 +389,7 @@ final class PinController {
         }
         host.menuProvider = { [weak self, weak panel] in self?.menu(model: model, panel: panel) ?? NSMenu() }
         panel.contentView = host
-        if recognizesText() {
+        if AppSettings.shared.recognizeText {
             let live = PinLiveText(imageSize: CGSize(width: image.width, height: image.height), inset: 5)
             live.frame = host.bounds
             live.reserved = { [weak model, weak host] in
@@ -351,33 +402,37 @@ final class PinController {
         }
         // Each new pin steps down and to the right from the newest pin on this screen.
         let previous = pins.last(where: { $0.panel.frame.intersects(visible) })?.panel.frame
-        let origin = Self.origin(for: size, after: previous, in: visible)
-        panel.setFrameOrigin(origin)
         pins.append((panel, model))
-        if show {
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                panel.animator().alphaValue = 1
-            }
-            Haptics.shared.perform(.commit)
+        setDown(panel, in: CGRect(origin: Self.origin(for: size, after: previous, in: visible), size: size))
+        return true
+    }
+
+    /// A pin comes up from a little smaller, as if it were set down on the screen.
+    private func setDown(_ panel: PinPanel, in target: CGRect) {
+        let settles = MotionPolicy.current().full
+        panel.alphaValue = 0
+        panel.setFrame(settles ? target.insetBy(dx: target.width * 0.03, dy: target.height * 0.03) : target, display: true)
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = settles ? 0.24 : 0.15
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            panel.animator().alphaValue = 1
+            if settles { panel.animator().setFrame(target, display: true) }
         }
-        return panel
+        Haptics.shared.perform(.commit)
     }
 
-    /// The image's own point size, shrunk to fit in 60 % of the screen, never below 160 pt wide.
-    static func initialSize(imagePoints: CGSize, visible: CGRect) -> CGSize {
+    /// The image's own point size, shrunk to fit in 60 % of the screen. One narrower than 160 points is
+    /// enlarged to that, as far as its height leaves room.
+    private static func initialSize(imagePoints: CGSize, visible: CGRect) -> CGSize {
         let inset: CGFloat = 10
-        let maxW = visible.width * 0.6, maxH = visible.height * 0.6
-        var w = max(imagePoints.width, 1), h = max(imagePoints.height, 1)
-        let shrink = min(1, maxW / w, maxH / h)
-        w *= shrink; h *= shrink
-        if w < 160 { h *= 160 / w; w = 160 }
-        return CGSize(width: (w + inset).rounded(), height: (h + inset).rounded())
+        let w = max(imagePoints.width, 1), h = max(imagePoints.height, 1)
+        let fit = min(visible.width * 0.6 / w, visible.height * 0.6 / h)
+        let scale = min(fit, max(1, 160 / w))
+        return CGSize(width: max(48, (w * scale + inset).rounded()), height: max(48, (h * scale + inset).rounded()))
     }
 
-    func close(_ panel: PinPanel) {
+    private func close(_ panel: PinPanel) {
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
             panel.animator().alphaValue = 0
@@ -385,64 +440,41 @@ final class PinController {
             MainActor.assumeIsolated {
                 panel.orderOut(nil)
                 guard let self else { return }
-                if let model = self.pins.first(where: { $0.panel === panel })?.model {
-                    model.liveText?.cancel()
-                    let key = ObjectIdentifier(model)
-                    self.readoutTasks[key]?.cancel()
-                    self.readoutTasks[key] = nil
-                }
+                self.pins.first { $0.panel === panel }?.model.liveText?.cancel()
                 self.pins.removeAll { $0.panel === panel }
             }
         })
     }
 
     /// Opacity from a two-finger scroll: up for more solid, down for more see-through.
-    /// Returns the new value.
-    @discardableResult
-    func adjustOpacity(_ model: PinModel, panel: PinPanel, by delta: Double) -> Double {
+    private func adjustOpacity(_ model: PinModel, by delta: Double) {
         let old = model.opacity
         let new = min(1, max(PinModel.minOpacity, old + delta))
-        guard new != old else { return old }
+        guard new != old else { return }
         // The view applies the opacity to the picture and glass; the window stays opaque so the
         // readout does not fade with it.
         model.opacity = new
         model.liveText?.alphaValue = new
         if (new == 1 || new == PinModel.minOpacity) && old != new { Haptics.shared.perform(.limit) }
-        model.showOpacity = true
-        hideReadout(model)
-        return new
+        model.flash(model.percent)
     }
 
-    private var readoutTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
-
-    private func hideReadout(_ model: PinModel) {
-        let key = ObjectIdentifier(model)
-        readoutTasks[key]?.cancel()
-        readoutTasks[key] = Task { [weak model] in
-            try? await Task.sleep(for: .milliseconds(900))
-            guard !Task.isCancelled else { return }
-            model?.showOpacity = false
-        }
-    }
-
-    private func scroll(_ event: NSEvent, model: PinModel, panel: PinPanel) {
+    private func scroll(_ event: NSEvent, model: PinModel) {
         guard event.momentumPhase.isEmpty else { return }
         let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.004 : event.scrollingDeltaY * 0.05
         // Natural scrolling: fingers up gives a negative delta; up should mean more solid.
         let fingersUp = event.isDirectionInvertedFromDevice ? -dy : dy
-        adjustOpacity(model, panel: panel, by: fingersUp)
+        adjustOpacity(model, by: fingersUp)
     }
 
     private func magnify(_ event: NSEvent, panel: PinPanel) {
         let factor = 1 + event.magnification
         let frame = panel.frame
-        guard let visible = panel.screen?.visibleFrame else { return }
-        var w = frame.width * factor
-        w = min(max(w, panel.minSize.width), visible.width)
-        let h = w * frame.height / frame.width
-        guard h <= visible.height, h >= panel.minSize.height else { return }
-        let new = CGRect(x: frame.midX - w / 2, y: frame.midY - h / 2, width: w, height: h)
-        panel.setFrame(new.integral, display: true)
+        guard let visible = panel.screen?.visibleFrame, frame.width > 0, frame.height > 0 else { return }
+        let most = min(visible.width / frame.width, visible.height / frame.height), least = panel.least.width / frame.width
+        let scale = min(max(factor, least), max(most, least))
+        let w = frame.width * scale, h = frame.height * scale
+        panel.setFrame(CGRect(x: frame.midX - w / 2, y: frame.midY - h / 2, width: w, height: h).integral, display: true)
     }
 
     private func key(_ event: NSEvent, model: PinModel, panel: PinPanel) -> Bool {
@@ -457,6 +489,8 @@ final class PinController {
             } else {
                 copy(model)
             }
+            model.flash("Copied")
+            VoiceOver.announce("Copied")
             return true
         default: return false
         }
@@ -464,51 +498,34 @@ final class PinController {
 
     /// Copies the pinned picture: the file when it is still there, otherwise the pixels the pin
     /// holds, so a pin outlives its file being moved or trashed.
-    @discardableResult
-    func copy(_ model: PinModel, to pasteboard: NSPasteboard = .general) -> Bool {
-        if FileManager.default.fileExists(atPath: model.url.path), Clipboard.copy(model.url, kind: .image, to: pasteboard) { return true }
-        return Clipboard.copy(image: model.image, pointSize: model.pointSize, to: pasteboard)
+    private func copy(_ model: PinModel) {
+        Task {
+            if await Clipboard.copy(model.url, kind: .image) { return }
+            let image = model.image, points = model.pointSize
+            let png = await Task.detached(priority: .userInitiated) { Clipboard.pngData(of: image, pointSize: points) }.value
+            if let png { Clipboard.copy(png: png) }
+        }
     }
 
     private func menu(model: PinModel, panel: PinPanel?) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(ActionItem("Copy", symbol: "doc.on.doc") { [weak self] in self?.copy(model) })
+        menu.addItem(ActionItem("Copy", symbol: "doc.on.doc", key: "c") { [weak self] in self?.copy(model); model.flash("Copied") })
         if let live = model.liveText, live.hasText {
-            menu.addItem(ActionItem("Copy All Text", symbol: "text.viewfinder") { Clipboard.copy(text: live.allText) })
+            menu.addItem(ActionItem("Copy All Text", symbol: "text.viewfinder") { Clipboard.copy(text: live.allText); model.flash("Copied") })
         }
         if FileManager.default.fileExists(atPath: model.url.path) {
             menu.addItem(ActionItem("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([model.url]) })
         }
         menu.addItem(.separator())
         for value in [100, 75, 50, 25] {
-            let item = ActionItem("Opacity \(value)%", symbol: nil) { [weak self, weak panel] in
-                guard let self, let panel else { return }
-                self.adjustOpacity(model, panel: panel, by: Double(value) / 100 - model.opacity)
-            }
-            item.state = Int((model.opacity * 100).rounded()) == value ? .on : .off
-            menu.addItem(item)
+            menu.addItem(ActionItem("Opacity \(value)%", on: Int((model.opacity * 100).rounded()) == value) { [weak self] in
+                self?.adjustOpacity(model, by: Double(value) / 100 - model.opacity)
+            })
         }
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Close", symbol: "xmark") { [weak self, weak panel] in
+        menu.addItem(ActionItem("Close", symbol: "xmark", key: "w") { [weak self, weak panel] in
             if let panel { self?.close(panel) }
         })
         return menu
     }
-}
-
-/// A menu item that runs a closure.
-@MainActor
-final class ActionItem: NSMenuItem {
-    private let handler: @MainActor () -> Void
-
-    init(_ title: String, symbol: String?, key: String = "", handler: @escaping @MainActor () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: key)
-        target = self
-        if let symbol { show(symbol: symbol) }
-    }
-
-    required init(coder: NSCoder) { fatalError("not used") }
-
-    @objc private func run() { handler() }
 }

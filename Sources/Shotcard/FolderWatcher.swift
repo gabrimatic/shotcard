@@ -1,8 +1,20 @@
 import Foundation
 import Synchronization
-import os
 
-/// Watches one folder for entries that appear after the watcher started.
+/// Where the watch on a folder stands.
+enum FolderStatus: Equatable, Sendable {
+    /// Not started.
+    case idle
+    /// macOS is asking the user for access right now.
+    case waiting
+    case watching
+    /// macOS turned Shotcard away.
+    case refused
+    /// The folder is not there, or cannot be watched.
+    case missing
+}
+
+/// Watches one folder for entries that appear after the watch began.
 /// Uses a kqueue vnode source on the folder, so it costs nothing while idle.
 ///
 /// All mutable state lives on `queue`; the class is Sendable because nothing touches that
@@ -13,72 +25,57 @@ final class FolderWatcher: @unchecked Sendable {
     private var source: DispatchSourceFileSystemObject?
     private var known: Set<String> = []
     private var scanPending = false
-    private var stopped = false
-    private let retryDelay: TimeInterval
     private let onNewEntry: @Sendable (URL) -> Void
-    private let onStatus: @Sendable (String?) -> Void
-    private let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "watcher")
-    /// Set once the first listing returns. The first read of a protected folder blocks until the
-    /// user answers macOS's access prompt, so a separate timer reports the wait.
-    private let listed = Mutex(false)
+    private let onStatus: @Sendable (FolderStatus) -> Void
+    private let log = AppFacts.log("watcher")
+    /// The try that is running, or nil. The first read of a protected folder blocks until the user
+    /// answers macOS's prompt, so a separate timer reports the wait.
+    private let running = Mutex<Int?>(nil)
+    private let tries = Mutex(0)
+    /// How long a folder that is missing is left before it is looked for again.
+    private static let retryDelay: TimeInterval = 5
 
-    /// `onStatus` gets a short problem description, or nil once the folder is readable.
-    init(folder: URL, retryDelay: TimeInterval = 5,
-         onNewEntry: @escaping @Sendable (URL) -> Void, onStatus: @escaping @Sendable (String?) -> Void) {
+    init(folder: URL, onNewEntry: @escaping @Sendable (URL) -> Void, onStatus: @escaping @Sendable (FolderStatus) -> Void) {
         self.folder = folder
-        self.retryDelay = retryDelay
         self.onNewEntry = onNewEntry
         self.onStatus = onStatus
     }
 
+    /// Lists the folder and starts watching it. Safe to call again at any time: a watch that already
+    /// runs stays as it is, and one that was refused tries once more.
     func start() {
-        queue.async { self.startOnQueue() }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self, !self.listed.withLock({ $0 }) else { return }
-            self.log.info("still waiting for access to \(self.folder.lastPathComponent, privacy: .public)")
-            self.onStatus("Waiting for access to \(self.folder.lastPathComponent)")
+        let id = tries.withLock { $0 += 1; return $0 }
+        queue.async {
+            self.running.withLock { $0 = id }
+            self.begin()
+            self.running.withLock { $0 = nil }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.running.withLock({ $0 }) != nil else { return }
+            self.log.info("waiting for access to \(self.folder.lastPathComponent, privacy: .public)")
+            self.onStatus(.waiting)
         }
     }
 
-    func stop() {
-        queue.sync {
-            stopped = true
-            source?.cancel()
-            source = nil
-        }
-    }
-
-    private func startOnQueue() {
-        guard source == nil, !stopped else { return }
-        // The first read of ~/Downloads is where macOS asks for folder access.
+    private func begin() {
+        guard source == nil else { return onStatus(.watching) }
+        // The first read of ~/Downloads is where macOS asks for access to it.
         do {
             known = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
-            listed.withLock { $0 = true }
         } catch {
-            listed.withLock { $0 = true }
-            log.error("cannot list \(self.folder.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            onStatus("No access to \(folder.lastPathComponent)")
-            retryLater()
-            return
+            return fail(Self.reason(for: error), error.localizedDescription)
         }
         let fd = open(folder.path, O_EVTONLY)
-        if fd < 0 {
-            let reason = String(cString: strerror(errno))
-            log.error("cannot watch \(self.folder.lastPathComponent, privacy: .public): \(reason, privacy: .public)")
-            onStatus("Cannot watch \(folder.lastPathComponent)")
-            retryLater()
-            return
+        guard fd >= 0 else {
+            let code = errno
+            return fail(code == EPERM || code == EACCES ? .refused : .missing, String(cString: strerror(code)))
         }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
         src.setEventHandler { [weak self] in
             guard let self, let src = self.source else { return }
             // The folder itself was renamed or deleted: start over on the path.
             if !src.data.intersection([.rename, .delete]).isEmpty {
-                self.log.error("watched folder moved or deleted, restarting")
-                src.cancel()
-                self.source = nil
-                self.onStatus("\(self.folder.lastPathComponent) moved or was deleted")
-                self.retryLater()
+                self.fail(.missing, "moved or deleted")
                 return
             }
             self.scheduleScan()
@@ -87,11 +84,24 @@ final class FolderWatcher: @unchecked Sendable {
         source = src
         src.resume()
         log.info("watching \(self.folder.lastPathComponent, privacy: .public), \(self.known.count) existing entries")
-        onStatus(nil)
+        onStatus(.watching)
+        // Anything saved between the listing and the watch is new too.
+        scan()
     }
 
-    private func retryLater() {
-        queue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in self?.startOnQueue() }
+    private static func reason(for error: Error) -> FolderStatus {
+        (error as? CocoaError)?.code == .fileReadNoPermission ? .refused : .missing
+    }
+
+    /// Ends the watch and says why. A refusal waits for the user, who has to change something first. A
+    /// missing folder can come back by itself, so it is looked for again.
+    private func fail(_ status: FolderStatus, _ detail: String) {
+        source?.cancel()
+        source = nil
+        log.error("\(self.folder.lastPathComponent, privacy: .public) is \(String(describing: status), privacy: .public): \(detail, privacy: .public)")
+        onStatus(status)
+        guard status == .missing else { return }
+        queue.asyncAfter(deadline: .now() + Self.retryDelay) { [weak self] in self?.begin() }
     }
 
     private func scheduleScan() {
@@ -105,7 +115,14 @@ final class FolderWatcher: @unchecked Sendable {
     }
 
     private func scan() {
-        guard !stopped, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        guard source != nil else { return }
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        } catch {
+            // Access was taken away while Shotcard was running, or the folder is gone.
+            return fail(Self.reason(for: error), error.localizedDescription)
+        }
         let current = Set(names)
         let added = current.subtracting(known)
         // Keep only what exists now, so a name that is deleted and created

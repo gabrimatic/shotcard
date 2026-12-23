@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import os
 
 /// What a card offers when dragged: a file promise (for Finder and apps that take promises),
 /// the file URL (Mail, Messages, chat apps) and, for a PNG, its data (editors, web pages).
@@ -44,7 +43,7 @@ final class CaptureDragWriter: NSFilePromiseProvider {
 final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
     let source: URL
     private let queue = OperationQueue()
-    private let log = Logger(subsystem: "info.gabrimatic.shotcard", category: "drag")
+    private let log = AppFacts.log("drag")
 
     init(source: URL) {
         self.source = source
