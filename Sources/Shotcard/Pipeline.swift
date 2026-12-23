@@ -126,10 +126,12 @@ final class CapturePipeline {
     /// Runs Vision on a card's image in the background; the card offers Copy Text once done.
     private func recognize(_ card: CardModel) {
         let url = card.capture.url
+        // From before anything reads the picture: what is learned from it counts only while the file is still this one.
+        let written = Self.written(url)
         Task { [weak self, weak card] in
             let result = await Task.detached(priority: .utility) { await TextRecognizer.recognize(url: url) }.value
             card?.recognition = result
-            if let self, let card { self.queueLook(at: card, recognition: result) }
+            if let self, let card { self.queueLook(at: card, recognition: result, written: written) }
         }
     }
 
@@ -141,8 +143,8 @@ final class CapturePipeline {
     /// picture. When its turn comes with others still waiting behind it and its card has already left,
     /// it is skipped: after a burst of captures the model does not work through screenshots nobody is
     /// looking at.
-    private func queueLook(at card: CardModel, recognition: Recognition) {
-        guard #available(macOS 27.0, *), settings.readShots, ShotReader.canRead else { return }
+    private func queueLook(at card: CardModel, recognition: Recognition, written: Date?) {
+        guard #available(macOS 27.0, *), let written, settings.readShots, ShotReader.canRead else { return }
         card.looking = true
         let url = card.capture.url
         let previous = lookTurn
@@ -156,18 +158,18 @@ final class CapturePipeline {
                 card?.looking = false
                 return
             }
-            await self.look(at: card, url: url, recognition: recognition)
+            await self.look(at: card, url: url, recognition: recognition, written: written)
         }
     }
 
     /// Lets the on-device model look at the screenshot, then files it under what it shows. The card
     /// is usable all along: the name and the next step arrive when they are ready. A screenshot whose
     /// card has left still gets its description for Spotlight.
-    private func look(at card: CardModel?, url queued: URL, recognition: Recognition) async {
+    private func look(at card: CardModel?, url queued: URL, recognition: Recognition, written: Date) async {
         defer { card?.looking = false }
         guard #available(macOS 27.0, *), settings.readShots, ShotReader.canRead else { return }
         let source = card?.capture.url ?? queued
-        guard let written = Self.written(source),
+        guard Self.written(source) == written,
               let insight = await ShotReader.read(url: source, recognition: recognition) else { return }
         var url = card?.capture.url ?? source
         // Saved over in the meantime, with something redacted perhaps: what was read is no longer what is there.
