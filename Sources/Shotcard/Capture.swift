@@ -105,7 +105,7 @@ enum CaptureLoader {
             poster = try await generator.image(at: at).image
         } catch {
             if logFailures {
-                log.error("poster frame failed for \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                log.error("poster frame failed for \(url.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .public)")
             }
         }
         return Capture(url: url, kind: .video, thumbnail: poster, pixelSize: size, duration: duration)
@@ -137,9 +137,9 @@ enum CaptureLoader {
             capture = await loadVideo(url, logFailures: false)
         }
         if capture.duration == nil {
-            log.error("recording never became readable: \(url.lastPathComponent, privacy: .public)")
+            log.error("recording never became readable: \(url.lastPathComponent, privacy: .private)")
         } else if capture.thumbnail == nil {
-            log.error("no poster frame for \(url.lastPathComponent, privacy: .public)")
+            log.error("no poster frame for \(url.lastPathComponent, privacy: .private)")
         }
         return capture
     }

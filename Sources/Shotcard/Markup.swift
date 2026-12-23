@@ -205,6 +205,11 @@ final class MarkupDocument {
         var marks: [Annotation] = []
         /// In image pixels. Nil for the whole picture.
         var crop: CGRect?
+
+        /// Whether something of the capture is meant to be gone from the saved picture.
+        var hidesParts: Bool {
+            crop != nil || marks.contains { if case .redact = $0.shape { true } else { false } }
+        }
     }
 
     let url: URL

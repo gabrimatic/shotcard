@@ -191,7 +191,9 @@ enum ImageSaver {
         }
     }
 
-    static func save(_ image: CGImage, over url: URL) throws {
+    /// `hidesParts` is for a picture with something redacted or cropped away: the description written for
+    /// Spotlight tells what the whole picture showed, so it does not come along.
+    static func save(_ image: CGImage, over url: URL, hidesParts: Bool) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(source) else {
             throw SaveError.unreadable
         }
@@ -219,7 +221,9 @@ enum ImageSaver {
         }
         copyXattrs(from: url, to: temp)
         do {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+            // The system hands the old file's attributes to the new one, so the description goes after that.
+            let saved = try FileManager.default.replaceItemAt(url, withItemAt: temp) ?? url
+            if hidesParts { ShotFiler.forgetDescription(of: saved) }
         } catch {
             try? FileManager.default.removeItem(at: temp)
             throw SaveError.unwritable(error.localizedDescription)

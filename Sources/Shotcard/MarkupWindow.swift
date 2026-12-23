@@ -304,7 +304,7 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
         work("Saving…") { renderer, content, url, _ in
             if content != MarkupDocument.Content() {
                 guard let image = renderer.render(content) else { throw ImageSaver.SaveError.undrawable }
-                try ImageSaver.save(image, over: url)
+                try ImageSaver.save(image, over: url, hidesParts: content.hidesParts)
             }
             guard let payload = Clipboard.payload(for: url, kind: .image) else { throw ImageSaver.SaveError.unreadable }
             return payload
@@ -313,7 +313,7 @@ final class MarkupWindowController: NSObject, NSWindowDelegate {
             switch result {
             case .success(let payload):
                 Clipboard.copy(payload)
-                self.log.info("saved markup on \(self.document.url.lastPathComponent, privacy: .public)")
+                self.log.info("saved markup on \(self.document.url.lastPathComponent, privacy: .private)")
                 self.close()
             case .failure(let error):
                 let alert = NSAlert()

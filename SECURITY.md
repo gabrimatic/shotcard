@@ -6,7 +6,7 @@
 - **No network calls.** The app contains no networking code. Apple Vision and VisionKit run in-process, and the Apple Intelligence model runs on this Mac.
 - **Nothing is stored beyond what macOS already saved.** Shotcard copies captures to the clipboard and keeps a handful of preferences under `info.gabrimatic.shotcard`. With the reading on, a system-named screenshot gets a real name and a description saved with the file, and Add to Calendar writes a file that lasts a minute. Logs name files only, never pixel or text content.
 - **No telemetry, no analytics, no cloud.**
-- **Redaction destroys pixels.** A redacted area is an opaque fill; nothing of the original is kept under it.
+- **Redaction destroys pixels.** A redacted area is an opaque fill; nothing of the original is kept under it. A capture with something redacted or cropped away is saved without the description Shotcard wrote for Spotlight, since that tells what the whole picture showed. Its file name stays, so change it when the name says too much.
 
 ## Permissions
 

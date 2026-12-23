@@ -41,7 +41,7 @@ You do this once per download. Every release from 1.1.0 on carries the same sign
 ## What It Does
 
 <p align="center">
-  <img src="assets/demo.gif" width="760" alt="Taking a screenshot with Shift-Command-4, the card springing in, pasting the picture into a document, then drawing an arrow in the annotate editor and saving">
+  <img src="assets/demo.gif" width="560" alt="The card arrives and says Copied, takes the name Trail Journal, shows its buttons under the pointer, and Copy Text copies 19 lines">
 </p>
 
 - **Copies every capture at once.** Screenshots go on the clipboard as PNG data plus the file, so they paste into chat apps, editors and Finder. Recordings go on as the file. The card says Copied, or that the copy failed.
@@ -80,8 +80,7 @@ You do this once per download. Every release from 1.1.0 on carries the same sign
   <img src="assets/next-step.png" width="420" alt="A card holding a screenshot of a trip budget, named Lisbon Trip Budget, with a Copy Table button">
 </p>
 <p align="center">
-  <img src="assets/pin.gif" width="420" alt="Pinning a screenshot from the card, moving it over a packing list, fading it with a two-finger scroll and resizing it from its edge">
-  <img src="assets/copy-text.gif" width="420" alt="Copy Text on the card, then pasting the recognized paragraph into a document">
+  <img src="assets/pin.gif" width="560" alt="A pinned screenshot moved over a packing list, faded with a two-finger scroll and resized from its edge">
 </p>
 
 Shotcard only reacts to files that look like system captures: the macOS `Screenshot …` or `Screen Recording …` file name, or a fresh file that carries the system's screen-capture marker. Downloaded files (which carry a quarantine flag), hidden files, links and folders, files Shotcard writes itself, old screenshots moved into the folder and everything else leave the clipboard alone.

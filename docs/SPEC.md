@@ -76,7 +76,7 @@ A menu bar app (agent app, `LSUIElement`) for macOS 26 and later, bundle id `inf
 - Q2. Reduce Motion gives fades instead of springs and fly-outs. Reduce Transparency gives solid surfaces and a card shadow that follows the rounded corners. Increase Contrast gives a visible border. Low Power Mode and high thermal state give fades. VoiceOver labels on every control. Every card control is in the accessibility tree at all times, hovered or not, so Voice Control and Switch Control reach it.
 - Q3. Idle: near 0% CPU, no wake-ups, lean memory. Nothing runs that nobody can see. Reading, converting, drawing and writing pictures happen off the main thread.
 - Q4. No crashes. Swift 6 strict concurrency.
-- Q5. Secure by default: input files are untrusted; logs hold file names only, never pixel or text content; redaction destroys pixels; no network access; no sensitive storage; two-finger scroll never leaves Shotcard's own windows.
+- Q5. Secure by default: input files are untrusted; the log holds no file names and no pixel or text content; redaction destroys pixels; no network access; no sensitive storage; two-finger scroll never leaves Shotcard's own windows.
 - Q6. Releases are signed with the project's own certificate, the same one every time, so an update keeps access to Downloads. It is self-signed and not notarized. `install.sh` and `scripts/package.sh` check for it. Someone who comes from 1.0.x allows the folder once more. A local build signs with the identity named in `SHOTCARD_SIGN_IDENTITY` (`-` forces ad hoc) or, when present, a stable local one. No launchd agents beyond the app's own login item.
 
 ## 4. Known limits

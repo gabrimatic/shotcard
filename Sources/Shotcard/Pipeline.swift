@@ -50,20 +50,20 @@ final class CapturePipeline {
             await CaptureLoader.waitUntilStable(url, timeout: isVideo ? 30 : 4)
         }.value
         guard stable else {
-            log.info("gave up waiting for \(url.lastPathComponent, privacy: .public)")
+            log.info("gave up waiting for \(url.lastPathComponent, privacy: .private)")
             return
         }
         guard let kind = await Task.detached(operation: { CaptureMatcher.kind(of: url) }).value else {
-            log.debug("ignored \(url.lastPathComponent, privacy: .public)")
+            log.debug("ignored \(url.lastPathComponent, privacy: .private)")
             return
         }
         // A rename or Duplicate of a capture handled a moment ago is the same capture.
         guard await Task.detached(operation: { CaptureLedger.shared.claim(url) }).value else {
-            log.info("skipped \(url.lastPathComponent, privacy: .public): same capture as one just handled")
+            log.info("skipped \(url.lastPathComponent, privacy: .private): same capture as one just handled")
             return
         }
         guard let (capture, payload) = await read(url, kind: kind) else {
-            log.error("unreadable image \(url.lastPathComponent, privacy: .public)")
+            log.error("unreadable image \(url.lastPathComponent, privacy: .private)")
             return
         }
         guard !settings.effectivelyPaused else { return }
@@ -72,9 +72,9 @@ final class CapturePipeline {
         if number > lastCopied {
             copied = payload.map { Clipboard.copy($0, to: pasteboard) } ?? false
             lastCopied = number
-            log.info("captured \(url.lastPathComponent, privacy: .public) copied=\(copied, privacy: .public) preview=\(capture.thumbnail != nil, privacy: .public)")
+            log.info("captured \(url.lastPathComponent, privacy: .private) copied=\(copied, privacy: .public) preview=\(capture.thumbnail != nil, privacy: .public)")
         } else {
-            log.info("captured \(url.lastPathComponent, privacy: .public) after a newer capture, clipboard left alone")
+            log.info("captured \(url.lastPathComponent, privacy: .private) after a newer capture, clipboard left alone")
         }
         let failed = number == lastCopied && !copied
         // With cards off, a copy that failed still shows one: nobody should paste an old picture unaware.
@@ -167,11 +167,12 @@ final class CapturePipeline {
         defer { card?.looking = false }
         guard #available(macOS 27.0, *), settings.readShots, ShotReader.canRead else { return }
         let source = card?.capture.url ?? queued
-        guard FileManager.default.fileExists(atPath: source.path),
+        guard let written = Self.written(source),
               let insight = await ShotReader.read(url: source, recognition: recognition) else { return }
-        card?.insight = insight
         var url = card?.capture.url ?? source
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        // Saved over in the meantime, with something redacted perhaps: what was read is no longer what is there.
+        guard Self.written(url) == written else { return }
+        card?.insight = insight
         // A card that left the stack handed its path to a pin, an editor or Finder, and a card being
         // dragged holds it too: the file stays where they expect it. A card on its way out counts as
         // gone from the moment it is told to leave (its exit is set at once, the stack follows a moment later).
@@ -183,5 +184,12 @@ final class CapturePipeline {
             url = renamed
         }
         ShotFiler.describe(url, insight.caption)
+    }
+
+    /// When the picture itself was last written. A rename leaves it alone. Nil when the file is gone.
+    private static func written(_ url: URL) -> Date? {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        return try? fresh.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 }

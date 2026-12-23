@@ -223,13 +223,21 @@ enum ShotFiler {
         }
     }
 
+    nonisolated static let descriptionKey = "com.apple.metadata:kMDItemFinderComment"
+
     /// Writes the description where Spotlight finds it.
     static func describe(_ url: URL, _ caption: String) {
         guard let data = try? PropertyListSerialization.data(fromPropertyList: caption, format: .binary, options: 0) else { return }
         _ = data.withUnsafeBytes { bytes in
             url.withUnsafeFileSystemRepresentation { path in
-                path.map { setxattr($0, "com.apple.metadata:kMDItemFinderComment", bytes.baseAddress, bytes.count, 0, 0) }
+                path.map { setxattr($0, descriptionKey, bytes.baseAddress, bytes.count, 0, 0) }
             }
+        }
+    }
+
+    nonisolated static func forgetDescription(of url: URL) {
+        url.withUnsafeFileSystemRepresentation { path in
+            _ = path.map { removexattr($0, descriptionKey, 0) }
         }
     }
 
