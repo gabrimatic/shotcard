@@ -44,7 +44,7 @@ body:
     attributes:
       label: Shotcard version
       description: Shown in Shotcard > About Shotcard.
-      placeholder: "1.0.0"
+      placeholder: "1.1.0"
     validations:
       required: true
 

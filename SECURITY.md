@@ -34,16 +34,17 @@ Shotcard does not ask for Screen Recording, Accessibility, Input Monitoring, Ful
 | Files in Downloads | Untrusted | Treated as hostile input: images are decoded by system frameworks, and only files that look like captures are touched |
 | Apple Vision, VisionKit | System frameworks | On-device, no data leaves the Mac |
 | Gifski | Third-party, optional | Shotcard only hands it a file; it does no encoding itself |
-| Release downloads | Ad hoc signed | Not notarized; checksums are in `SHA256SUMS.txt` on each release page, and `install.sh` verifies them |
+| Release downloads | Signed with the project's own certificate | Self-signed and not notarized. Checksums are in `SHA256SUMS.txt` on each release page, and `install.sh` verifies both |
 
 ## Verifying a Download
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 codesign --verify --strict --verbose=2 /Applications/Shotcard.app
+codesign --verify -R='identifier "info.gabrimatic.shotcard" and certificate leaf = H"af886396ab83ddd65e76624977d031066311e58b"' /Applications/Shotcard.app
 ```
 
-`install.sh` runs the same checks before it installs anything.
+The last line passes only for a build signed with this project's release certificate, which every release from 1.1.0 on carries. `install.sh` runs the same checks before it installs anything.
 
 ## Supported Versions
 

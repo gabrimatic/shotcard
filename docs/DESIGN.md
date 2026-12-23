@@ -19,11 +19,11 @@ Dark, quiet, precise. One thing per surface, generous space, nothing decorative.
 
 ## Icons
 
-- One solid glyph that plainly shows the product, on a 24-unit grid, with detail cut out of it.
-- Exactly one accent part. No outlines, gradients on the glyph, 3D or gloss.
-- App icon: the glyph at 68% of the site's glass tile: ink under a faint ice fill and a soft top sheen.
-- Menu bar: the same drawing as a template at 18 points.
-- Every glyph is checked at 16 px first, and every mark at 18 points.
+- One drawing per app, on a 24-unit grid, in Sources/<App>/BrandMark.swift. The app icon, the menu bar image and the website all come from it.
+- It plainly shows the product doing its one thing. Exactly one part is in accent, the part that matters. What the subject sits in may be quiet, ice at 0.55, so the subject stands out.
+- App icon: every part is its own layer of the system's glass, at about 70% of a tile of ink that is lighter at the top. macOS makes the dark, clear and tinted icons from the layers. Icons use the accent with a fifth of ice in it, which holds against ink at small sizes.
+- Menu bar: the same drawing with the detail 18 points can carry, as a template, with the accent part lighter.
+- Every icon is checked at 16 px and every mark at 18 points, by someone who has not been told what the app does.
 
 ## Surfaces
 
@@ -40,7 +40,7 @@ Dark, quiet, precise. One thing per surface, generous space, nothing decorative.
 ## Motion
 
 - Calm and short: 150 ms hover, 300 ms fades, 220 ms nudges, ease out.
-- At most one ambient loop on a surface. Reduce Motion gives the finished state at once.
+- At most one ambient loop on a surface: the live drawing of the product in the welcome window and in Settings. Reduce Motion shows it as a still, and gives every other change its finished state at once.
 
 ## Menus
 
@@ -48,6 +48,6 @@ Dark, quiet, precise. One thing per surface, generous space, nothing decorative.
 
 ## Settings
 
-- Every app uses one window: a flat 200 pt sidebar of panes, a hairline, and the pane beside it under its title.
+- Every app uses one window: a flat 208 pt sidebar of panes, a hairline, and the pane beside it under its title.
 - The pane title is IBM Plex Sans 22 light. Sidebar rows are 32 pt tall, with the selected row in accent at 0.34.
 - Groups sit on the ground with a faint fill, and rows hold a title and detail on the left and the control on the right.

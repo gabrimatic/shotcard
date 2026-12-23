@@ -73,10 +73,10 @@ footer a{text-underline-offset:3px}
 <p class="lead">Capturing stays with macOS. Shift-Command-3, 4 and 5 work as always, and Shotcard copies each new capture and springs a card in from the corner of the screen.</p>
 <div class="grid">
 <article><h3>Copies at once</h3><p>Screenshots paste into chat apps, editors and Finder the moment they are saved.</p></article>
-<article><h3>A card for each capture</h3><p>Copy, save, pin, mark up or drag it into any app. Quick captures stack up.</p></article>
+<article><h3>A card for each capture</h3><p>Copy, save, pin, annotate or drag it into any app. Quick captures stack up, and a card that left comes back from the menu.</p></article>
 <article><h3>Copy Text</h3><p>Vision reads the text in a screenshot on your Mac, and a QR code offers its link.</p></article>
 <article><h3>Pin</h3><p>A screenshot floats above every window. Drag it, resize it, make it see-through.</p></article>
-<article><h3>Markup</h3><p>Arrows, boxes, highlights, text and redaction that keeps nothing of the pixels underneath.</p></article>
+<article><h3>Annotate</h3><p>Arrows, boxes, highlights, text, crop, and redaction that keeps nothing of the pixels underneath. Every mark can still be moved, reshaped and restyled until you save.</p></article>
 <article><h3>Looks at every screenshot</h3><p>On macOS 27, the Apple Intelligence model on your Mac adds the next step to the card.</p></article>
 </div>
 </section>
@@ -84,11 +84,11 @@ footer a{text-underline-offset:3px}
 <h2>Install</h2>
 <p class="lead">Free and open source, for macOS 26 or later on Apple silicon.</p>
 <pre><code>curl -fsSL https://raw.githubusercontent.com/gabrimatic/shotcard/main/install.sh | bash</code></pre>
-<p class="note">It checks the download's SHA-256 before it installs anything. Or <a href="https://github.com/gabrimatic/shotcard/releases/latest">download the disk image</a> and see <a href="https://github.com/gabrimatic/shotcard#first-open">First Open</a>: release builds are signed ad hoc, not notarized.</p>
+<p class="note">It checks the download's SHA-256 before it installs anything. Or <a href="https://github.com/gabrimatic/shotcard/releases/latest">download the disk image</a> and see <a href="https://github.com/gabrimatic/shotcard#first-open">First Open</a>: releases carry the project's own signature, not Apple's, so macOS asks you to confirm the first open. Updates keep their permission.</p>
 </section>
 <section>
 <h2>Privacy</h2>
-<p class="lead">Shotcard contains no networking code. Text recognition and Apple Intelligence run on your Mac. It asks for one thing: access to your Downloads folder.</p>
+<p class="lead">Shotcard contains no networking code. Text recognition and Apple Intelligence run on your Mac. It asks for one thing, access to your Downloads folder, and its welcome window shows how to allow it.</p>
 </section>
 </main>
 <footer>
